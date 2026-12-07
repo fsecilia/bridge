@@ -19,6 +19,21 @@ foreach(_tool IN ITEMS javac jar keytool zip)
 endforeach()
 file(WRITE "${_sdl}/android-project/app/src/main/java/org/libsdl/app/SDLActivity.java" "// discovery fixture\n")
 
+# Exercise Bridge's actual toolchain defaults without asking CMake to initialize a nonexistent NDK compiler.
+set(CMAKE_ANDROID_NDK "${BRIDGE_TEST_BINARY_DIR}/ndk")
+set(CMAKE_ANDROID_ARCH_ABI arm64-v8a)
+file(WRITE "${CMAKE_ANDROID_NDK}/build/cmake/android.toolchain.cmake" "# NDK discovery fixture\n")
+unset(BRIDGE_ANDROID_PLATFORM)
+include("${BRIDGE_SOURCE_DIR}/toolchains/bridge-android.cmake")
+if(NOT ANDROID_PLATFORM STREQUAL "android-24")
+    message(FATAL_ERROR "Unexpected default Android platform: ${ANDROID_PLATFORM}")
+endif()
+set(BRIDGE_ANDROID_PLATFORM android-26)
+include("${BRIDGE_SOURCE_DIR}/toolchains/bridge-android.cmake")
+if(NOT ANDROID_PLATFORM STREQUAL "android-26")
+    message(FATAL_ERROR "Bridge ignored an explicit Android platform override: ${ANDROID_PLATFORM}")
+endif()
+
 function(_configure CASE EXPECT_ERROR)
     set(_build "${BRIDGE_TEST_BINARY_DIR}/${CASE}")
     execute_process(
