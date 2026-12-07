@@ -233,8 +233,13 @@ def export(args):
                 for needed in before["needed"]:
                     if needed in names:
                         continue
-                    if needed not in system_libraries or system_libraries[needed] > metadata["identity"]["min_api"]:
-                        raise ValueError(f"{source}: runtime dependency {needed} is not packaged or available at minSdk")
+                    min_api = metadata["identity"]["min_api"]
+                    if needed not in system_libraries:
+                        raise ValueError(f"{source}: runtime dependency {needed} is not packaged and is absent from "
+                                         f"{args.system_libraries} (minSdk {min_api})")
+                    if system_libraries[needed] > min_api:
+                        raise ValueError(f"{source}: runtime dependency {needed} requires API {system_libraries[needed]} "
+                                         f"according to {args.system_libraries}, but minSdk is {min_api}")
                 if name == "libmain.so" and not before["dwarf_sections"]:
                     raise ValueError(f"{source}: application library lacks DWARF info/line sections in RelWithDebInfo")
                 if not before["dwarf_sections"]:
