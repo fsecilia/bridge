@@ -19,7 +19,6 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/bridge_android_upload_key.py"
 PASSWORD = "disposable-upload-fixture"
 PASSWORD_ENV = "BRIDGE_ANDROID_SIGNING_PASSWORD"
-FILE_ENV = "BRIDGE_ANDROID_SIGNING_PASSWORD_FILE"
 DIRECTORY_ENV = "BRIDGE_ANDROID_SIGNING_DIRECTORY"
 
 
@@ -32,7 +31,7 @@ class UploadKeyTest(unittest.TestCase):
         cls.identity = cls.root / "original"
         cls.other = cls.root / "other"
         cls.environment = os.environ.copy()
-        for name in (PASSWORD_ENV, FILE_ENV, DIRECTORY_ENV, "BRIDGE_ANDROID_KEYTOOL_PASSWORD"):
+        for name in (PASSWORD_ENV, DIRECTORY_ENV, "BRIDGE_ANDROID_KEYTOOL_PASSWORD"):
             cls.environment.pop(name, None)
         cls.environment[PASSWORD_ENV] = PASSWORD
         for directory in (cls.identity, cls.other):
@@ -165,20 +164,11 @@ class UploadKeyTest(unittest.TestCase):
         pin.write_text("invalid fingerprint\n")
         self.expect_failure(self.run_script("inspect", str(self.identity), *args), "expected exactly one SHA-256")
 
-    def test_password_file_and_execution_time_directory(self):
-        path = self.root / "password"
-        path.write_text(PASSWORD + "\n")
-        path.chmod(0o600)
-        environment = self.environment.copy()
-        del environment[PASSWORD_ENV]
-        environment.update({FILE_ENV: str(path), DIRECTORY_ENV: str(self.identity)})
+    def test_execution_time_directory(self):
+        environment = self.environment | {DIRECTORY_ENV: str(self.identity)}
         result = self.run_script("inspect", environment=environment)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(self.fingerprint, result.stdout)
-        path.chmod(0o644)
-        self.expect_failure(self.run_script("inspect", environment=environment), "group or other access is not permitted")
-        environment[PASSWORD_ENV] = PASSWORD
-        self.expect_failure(self.run_script("inspect", environment=environment), "set only one")
 
     def test_missing_and_insecure_credentials(self):
         self.expect_failure(self.run_script("inspect"), "select a credential directory explicitly")

@@ -17,7 +17,6 @@ import warnings
 
 DIRECTORY_ENV = "BRIDGE_ANDROID_SIGNING_DIRECTORY"
 PASSWORD_ENV = "BRIDGE_ANDROID_SIGNING_PASSWORD"
-PASSWORD_FILE_ENV = "BRIDGE_ANDROID_SIGNING_PASSWORD_FILE"
 TOOL_PASSWORD_ENV = "BRIDGE_ANDROID_KEYTOOL_PASSWORD"
 KEYSTORE_NAME = "upload.p12"
 CERTIFICATE_NAME = "upload-certificate.pem"
@@ -36,13 +35,7 @@ def require_private(path: Path, directory=False):
 
 
 def read_password(*, allow_prompt=False, confirm=False):
-    if PASSWORD_ENV in os.environ and PASSWORD_FILE_ENV in os.environ:
-        raise ValueError(f"set only one of {PASSWORD_ENV} and {PASSWORD_FILE_ENV}")
-    if PASSWORD_FILE_ENV in os.environ:
-        path = Path(os.environ[PASSWORD_FILE_ENV])
-        require_private(path)
-        password = path.read_text(encoding="utf-8").removesuffix("\n")
-    elif PASSWORD_ENV in os.environ:
+    if PASSWORD_ENV in os.environ:
         password = os.environ[PASSWORD_ENV]
     elif allow_prompt:
         try:
@@ -52,9 +45,9 @@ def read_password(*, allow_prompt=False, confirm=False):
                 if confirm and password != getpass.getpass("Confirm upload keystore password: "):
                     raise ValueError("password confirmation does not match")
         except getpass.GetPassWarning as error:
-            raise ValueError(f"secure password prompt unavailable; supply {PASSWORD_ENV} or {PASSWORD_FILE_ENV}") from error
+            raise ValueError(f"secure password prompt unavailable; supply {PASSWORD_ENV}") from error
     else:
-        raise ValueError(f"supply {PASSWORD_ENV} or {PASSWORD_FILE_ENV} at execution time")
+        raise ValueError(f"supply {PASSWORD_ENV} at execution time")
     if len(password) < 6 or any(character in password for character in "\r\n\0"):
         raise ValueError("upload keystore password must contain at least six characters and no line breaks or NULs")
     return password
@@ -89,7 +82,7 @@ def find_tool(name):
 def run_tool(command, password):
     # Only the credential-consuming child sees the password. Never include it in argv or diagnostics.
     environment = os.environ.copy()
-    for name in (PASSWORD_ENV, PASSWORD_FILE_ENV, TOOL_PASSWORD_ENV):
+    for name in (PASSWORD_ENV, TOOL_PASSWORD_ENV):
         environment.pop(name, None)
     environment[TOOL_PASSWORD_ENV] = password
     result = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, check=False)
@@ -143,8 +136,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         f"Use a JDK 11+ on a POSIX host. Credentials are never build outputs. Select a private external directory "
         f"explicitly or via {DIRECTORY_ENV}; provision creates missing parents but requires a nonexistent identity directory. "
-        f"Passwords are prompted without echo, or supplied through {PASSWORD_ENV} or a private UTF-8 file named by "
-        f"{PASSWORD_FILE_ENV}. The password is never saved by this script. Inspect verifies the certificate, "
+        f"Passwords are prompted without echo or supplied at execution time through {PASSWORD_ENV}. "
+        "The password is never saved by this script. Inspect verifies the certificate, "
         "its validity and the matching private key; an expected fingerprint also authorizes the identity."))
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("provision", help="create a new PKCS#12 identity and PEM certificate")
