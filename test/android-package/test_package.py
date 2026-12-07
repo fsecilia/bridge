@@ -357,6 +357,77 @@ class NativeProducerTest(PackagingFixture):
         self.assertEqual(self.output.read_bytes(), good)
 
 
+    def test_bundle_assembly_and_failure_paths(self):
+        producers = []
+        for abi in ("arm64-v8a", "x86_64"):
+            self.build_libraries(abi)
+            self.configure_producer(abi)
+            self.build_producer()
+            path = self.root / f"{abi}.zip"
+            shutil.copyfile(self.output, path)
+            producers.append(path)
+        for name in ("aapt2-bundle", "java-bundle"):
+            path = self.root / name
+            shutil.copyfile(HERE / "bundle_tool_double.py", path)
+            path.chmod(0o700)
+        jar = self.root / "bundletool-fixture.jar"
+        jar.write_text("not a real bundletool JAR")
+        output = self.build / "unsigned.aab"
+        command = [sys.executable, BRIDGE / "scripts/bridge_android_bundle.py", "--output", output,
+                   "--aapt2", self.root / "aapt2-bundle", "--java", self.root / "java-bundle", "--bundletool", jar,
+                   "--objcopy", self.objcopy, "--android-jar", self.root / "sdk/platforms/android-36/android.jar",
+                   "--application-id", "com.example.game", "--version-name", "1.0", "--version-code", "7",
+                   "--min-api", "24", "--target-api", "35", "--compile-api", "36"]
+        def assemble(paths=producers, error=None, **env):
+            return self.run_command(*command, *[arg for path in paths for arg in ("--producer", path)], error=error, **env)
+
+        assemble()
+        good = output.read_bytes()
+        with zipfile.ZipFile(output) as archive:
+            for path in producers:
+                with zipfile.ZipFile(path) as producer:
+                    report = json.loads(producer.read("producer.json"))
+                    for lib in report["libraries"]:
+                        self.assertEqual(archive.read("base/" + lib["runtime"]), producer.read(lib["runtime"]))
+                        debug = self.root / "debug.dbg"
+                        debug.write_bytes(archive.read(f"BUNDLE-METADATA/com.android.tools.build.debugsymbols/{report['abi']}/{lib['name']}.dbg"))
+                        note = self.root / "debug.note"
+                        self.run_command(self.objcopy, "--dump-section", f".note.gnu.build-id={note}", debug)
+                        self.assertIn(bytes.fromhex(lib["build_id"]), note.read_bytes())
+            self.assertEqual(archive.read("base/assets/asset.txt"), b"asset")
+        for failure, error in (("no-proto", "did not produce protobuf"), ("validate", "returned non-zero exit status 17"),
+                               ("alignment", "16 KB"), ("manifest", "final bundle manifest identity mismatch"),
+                               ("changed-payload", "bundle payload changed"), ("missing-symbols", "unexpected bundle inventory"),
+                               ("extra-module", "unexpected bundle inventory")):
+            with self.subTest(failure=failure):
+                assemble(error=error, FIXTURE_BUNDLE_FAILURE=failure)
+                self.assertEqual(output.read_bytes(), good)
+        assemble([producers[0], producers[0]], error="duplicate ABI")
+        assemble([producers[0]], error="exactly two")
+        changed = self.root / "changed.zip"
+        def mutate(transform):
+            with zipfile.ZipFile(producers[1]) as source:
+                files = {name: source.read(name) for name in source.namelist()}
+            transform(files)
+            with zipfile.ZipFile(changed, "w") as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+        mutate(lambda files: files.update({"assets/asset.txt": b"tampered"}))
+        assemble([producers[0], changed], error="digest mismatch")
+        def change_asset(files):
+            files["assets/asset.txt"] = b"different asset"
+            report = json.loads(files["producer.json"])
+            report["common_files"]["assets/asset.txt"] = hashlib.sha256(files["assets/asset.txt"]).hexdigest()
+            files["producer.json"] = json.dumps(report).encode()
+        mutate(change_asset)
+        assemble([producers[0], changed], error="cross-ABI mismatch: common_files")
+        mutate(lambda files: files.update({"../escape": b"unsafe"}))
+        assemble([producers[0], changed], error="unsafe ZIP entry")
+        mutate(lambda files: files.update({"test/dex/classes.dex": b"unexpected"}))
+        assemble([producers[0], changed], error="undeclared ZIP entries")
+        self.assertEqual(output.read_bytes(), good)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         sys.argv.append("PackagingTest")

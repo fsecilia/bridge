@@ -28,7 +28,14 @@ if tool == "d8":
     with zipfile.ZipFile(args[-1]) as jar:
         assert "org/libsdl/app/SDLActivity.class" in jar.namelist()
     output = Path(value("--output"))
-    (output / "classes.dex").write_bytes(hashlib.sha256(Path(args[-1]).read_bytes()).digest())
+    # DEX content depends on class bytes, not ZIP timestamps or container metadata.
+    content = hashlib.sha256()
+    with zipfile.ZipFile(args[-1]) as jar:
+        for name in sorted(jar.namelist()):
+            if name.endswith(".class"):
+                content.update(name.encode())
+                content.update(jar.read(name))
+    (output / "classes.dex").write_bytes(content.digest())
     if os.environ.get("FIXTURE_MULTIDEX"):
         (output / "classes2.dex").write_bytes(b"unexpected dex")
     if os.environ.get("FIXTURE_D8_FAIL"):

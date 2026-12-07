@@ -32,7 +32,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def inspect_elf(path, abi):
+def inspect_elf(path, abi, *, debug_only=False):
     """Read the ELF64 little-endian shared-object subset used by supported Android ABIs."""
     data = path.read_bytes()
 
@@ -68,9 +68,11 @@ def inspect_elf(path, abi):
         require(ptype != 3, "unexpected ELF interpreter in shared library")
         if ptype == 1:
             require(filesz <= memsz, "ELF load segment exceeds memory extent")
-            region(offset, filesz)
-            require(align >= PAGE_SIZE and align & (align - 1) == 0 and offset % align == vaddr % align,
-                    "ELF LOAD segment is not 16 KB page aligned")
+            if filesz or not debug_only:
+                region(offset, filesz)
+            if not debug_only:
+                require(align >= PAGE_SIZE and align & (align - 1) == 0 and offset % align == vaddr % align,
+                        "ELF LOAD segment is not 16 KB page aligned")
             loads.append([flags, offset, vaddr, filesz, memsz, align])
         if ptype == 4:
             notes = region(offset, filesz)
@@ -101,7 +103,7 @@ def inspect_elf(path, abi):
         name = string(names, name_offset)
         if stype != 8:  # SHT_NOBITS occupies no bytes in the file.
             region(offset, size)
-        if size:
+        if size and stype != 8:
             present.add(name)
         if stype == 6:  # SHT_DYNAMIC
             dynamic_count += 1
@@ -116,7 +118,7 @@ def inspect_elf(path, abi):
                 elif tag == 14:  # DT_SONAME
                     require(soname is None, "duplicate ELF SONAME")
                     soname = string(strings, value)
-    require(dynamic_count == 1, "expected one ELF dynamic table")
+    require(dynamic_count == (0 if debug_only else 1), "unexpected ELF dynamic table count")
     dwarf = all(f".debug_{suffix}" in present or f".zdebug_{suffix}" in present for suffix in ("info", "line"))
     return {
         "build_id": build_ids[0], "loads": loads, "needed": needed, "soname": soname,
