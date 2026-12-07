@@ -472,6 +472,22 @@ else()
     message(WARNING "Bridge icon packaging tests unavailable: host Python 3 was not found")
 endif()
 
+# Exercise the host build graph with real Java/ZIP tools and controlled Android packaging tool doubles.
+if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
+    foreach(_tool IN ITEMS javac jar keytool zip ninja)
+        find_program(_bridge_package_${_tool} "${_tool}" NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
+    endforeach()
+    if(_bridge_package_javac AND _bridge_package_jar AND _bridge_package_keytool AND _bridge_package_zip
+        AND _bridge_package_ninja)
+        add_test(NAME bridge.packaging.android-build-graph
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/android-package/test_package.py"
+                "${CMAKE_COMMAND}")
+        set_tests_properties(bridge.packaging.android-build-graph PROPERTIES LABELS "android;packaging;integration")
+    else()
+        message(WARNING "Bridge Android packaging graph test unavailable: host JDK, ZIP and Ninja are required")
+    endif()
+endif()
+
 # Upload-key administration uses host tools, not the Android SDK or a device.
 if(CMAKE_HOST_UNIX)
     find_program(_bridge_upload_java java NO_CACHE NO_CMAKE_FIND_ROOT_PATH)

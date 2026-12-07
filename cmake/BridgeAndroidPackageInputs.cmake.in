@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Frank Secilia
+
+# Generated packaging inputs for a single application and native ABI.
+set(package_dir [==[@_package_dir@]==])
+set(manifest [==[@_manifest@]==])
+set(android_jar [==[@_android_jar@]==])
+set(min_api [==[@_min_api@]==])
+set(target_api [==[@_target_api@]==])
+set(abi [==[@CMAKE_ANDROID_ARCH_ABI@]==])
+set(aapt2 [==[@_aapt2@]==])
+set(d8 [==[@_d8@]==])
+set(javac [==[@_javac@]==])
+set(jar [==[@_jar@]==])
+set(zip [==[@_zip@]==])
+set(zipalign [==[@_zipalign@]==])
+set(apksigner [==[@_apksigner@]==])
+set(java_sources [==[@_sdl_java_sources@]==])
+set(icon_directory [==[@_icon_directory@]==])
+set(icon_python [==[@_icon_python@]==])
+set(icon_script [==[@_icon_script@]==])
+set(icon_background [==[@ARG_ADAPTIVE_ICON_BACKGROUND_COLOR@]==])
+set(resource_flats [==[@_resource_flats@]==])
+set(asset_directory [==[@_asset_directory@]==])
+set(library_sources [==[@_library_sources@]==])
+set(library_names [==[@_library_names@]==])
+set(keystore [==[@_keystore@]==])
+set(apk_output [==[@_output@]==])

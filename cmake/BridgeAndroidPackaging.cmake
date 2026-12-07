@@ -355,8 +355,11 @@ function(bridge_add_sdl_android_application)
     endif()
 
     set(_icon_dependencies "")
+    set(_icon_directory "")
+    set(_icon_python "")
+    set(_icon_script "")
     set(_resource_flats "")
-    set(_resource_setup_commands "")
+    set(_resource_ready "")
     set(BRIDGE_ANDROID_ICON_ATTRIBUTE "")
     if(ARG_ICON_DIRECTORY)
         if(NOT ARG_ADAPTIVE_ICON_BACKGROUND_COLOR)
@@ -416,38 +419,18 @@ function(bridge_add_sdl_android_application)
         set(_output "${ARG_TARGET}.apk")
     endif()
     cmake_path(ABSOLUTE_PATH _output BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" NORMALIZE)
-    cmake_path(GET _output PARENT_PATH _output_directory)
-
     set(_package_dir "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package")
     set(_manifest "${_package_dir}/AndroidManifest.xml")
-    set(_classes_dir "${_package_dir}/classes")
-    set(_classes_jar "${_package_dir}/classes.jar")
-    set(_dex_dir "${_package_dir}/dex")
-    set(_stage_dir "${_package_dir}/stage")
-    set(_stage_script "${_package_dir}/stage-$<CONFIG>.cmake")
-    set(_resource_apk "${_package_dir}/resources.apk")
-    set(_unaligned_apk "${_package_dir}/unaligned.apk")
-    set(_aligned_apk "${_package_dir}/aligned.apk")
+    set(_dex "${_package_dir}/dex/classes.dex")
     set(_keystore "${_package_dir}/debug.keystore")
-    if(ARG_ICON_DIRECTORY)
-        set(_resource_directory "${_package_dir}/res")
-        set(_resource_compiled_directory "${_package_dir}/compiled")
-        set(_resource_setup_commands
-            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_resource_compiled_directory}"
-            COMMAND "${_icon_python}" "${_icon_script}"
-                android --source "${_icon_directory}"
-                --output "${_resource_directory}"
-                --background "${ARG_ADAPTIVE_ICON_BACKGROUND_COLOR}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_resource_compiled_directory}"
-            COMMAND "${_aapt2}" compile --dir "${_resource_directory}" -o "${_resource_compiled_directory}"
-        )
-        # aapt2 -R uses overlay semantics. These are new application resources,
-        # so the linker must allow resource declarations absent from android.jar.
-        set(_link_resource_args --auto-add-overlay)
-        foreach(_flat IN LISTS _resource_flats)
-            list(APPEND _link_resource_args -R "${_flat}")
-        endforeach()
-    endif()
+    set(_package_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/bridge_android_package.cmake")
+    set(_package_inputs "${_package_dir}/inputs-$<CONFIG>.cmake")
+    set(_library_sources "$<TARGET_FILE:${_main_target}>;$<TARGET_FILE:${_sdl_target}>")
+    set(_library_names "libmain.so;libSDL3.so")
+    foreach(_runtime_target IN LISTS _runtime_targets)
+        list(APPEND _library_sources "$<TARGET_FILE:${_runtime_target}>")
+        list(APPEND _library_names "$<TARGET_FILE_NAME:${_runtime_target}>")
+    endforeach()
 
     _bridge_android_application_category_attribute(
         bridge_add_sdl_android_application "${ARG_APPLICATION_CATEGORY}" BRIDGE_ANDROID_APPLICATION_CATEGORY_ATTRIBUTE
@@ -478,51 +461,30 @@ function(bridge_add_sdl_android_application)
         file(GENERATE OUTPUT "${_asset_manifest}" CONTENT "${_asset_manifest_content}")
     endif()
 
-    set(_stage_script_content [=[
-cmake_minimum_required(VERSION 3.31.6)
-
-if(NOT DEFINED BRIDGE_STAGE_DIR OR "${BRIDGE_STAGE_DIR}" STREQUAL "")
-    message(FATAL_ERROR "BRIDGE_STAGE_DIR is required")
-endif()
-if(NOT DEFINED BRIDGE_ANDROID_ABI OR "${BRIDGE_ANDROID_ABI}" STREQUAL "")
-    message(FATAL_ERROR "BRIDGE_ANDROID_ABI is required")
-endif()
-if(NOT DEFINED BRIDGE_CLASSES_DEX OR "${BRIDGE_CLASSES_DEX}" STREQUAL "")
-    message(FATAL_ERROR "BRIDGE_CLASSES_DEX is required")
-endif()
-
-file(REMOVE_RECURSE "${BRIDGE_STAGE_DIR}")
-file(MAKE_DIRECTORY "${BRIDGE_STAGE_DIR}/lib/${BRIDGE_ANDROID_ABI}")
-file(COPY_FILE "${BRIDGE_CLASSES_DEX}" "${BRIDGE_STAGE_DIR}/classes.dex" ONLY_IF_DIFFERENT)
-
-function(_bridge_stage_library SOURCE NAME)
-    if(NOT EXISTS "${SOURCE}")
-        message(FATAL_ERROR "Android runtime library does not exist: ${SOURCE}")
-    endif()
-
-    set(_destination "${BRIDGE_STAGE_DIR}/lib/${BRIDGE_ANDROID_ABI}/${NAME}")
-    if(EXISTS "${_destination}")
-        message(FATAL_ERROR "Android runtime library name collision: ${NAME}")
-    endif()
-    file(COPY_FILE "${SOURCE}" "${_destination}" ONLY_IF_DIFFERENT)
-endfunction()
-]=])
-    string(APPEND _stage_script_content
-        "\n_bridge_stage_library([==[$<TARGET_FILE:${_main_target}>]==] \"libmain.so\")\n"
-        "_bridge_stage_library([==[$<TARGET_FILE:${_sdl_target}>]==] \"libSDL3.so\")\n"
+    configure_file(
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/BridgeAndroidPackageInputs.cmake.in"
+        "${_package_dir}/inputs.cmake.in"
+        @ONLY
     )
-    foreach(_runtime_target IN LISTS _runtime_targets)
-        string(APPEND _stage_script_content
-            "_bridge_stage_library([==[$<TARGET_FILE:${_runtime_target}>]==] [==[$<TARGET_FILE_NAME:${_runtime_target}>]==])\n"
-        )
-    endforeach()
-    if(_asset_directory)
-        string(APPEND _stage_script_content
-            "file(MAKE_DIRECTORY \"\${BRIDGE_STAGE_DIR}/assets\")\n"
-            "file(COPY [==[${_asset_directory}/]==] DESTINATION \"\${BRIDGE_STAGE_DIR}/assets\")\n"
+    file(GENERATE OUTPUT "${_package_inputs}" INPUT "${_package_dir}/inputs.cmake.in")
+
+    add_custom_command(
+        OUTPUT "${_dex}"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUTS=${_package_inputs}" -DOPERATION=dex -P "${_package_script}"
+        DEPENDS "${_package_inputs}" "${_package_script}" "${_android_jar}" "${_javac}" "${_jar}" "${_d8}"
+            ${_sdl_java_sources}
+        VERBATIM
+    )
+    if(_resource_flats)
+        set(_resource_ready "${_package_dir}/resources.ready")
+        add_custom_command(
+            OUTPUT "${_resource_ready}" ${_resource_flats}
+            COMMAND "${CMAKE_COMMAND}" "-DINPUTS=${_package_inputs}" -DOPERATION=resources -P "${_package_script}"
+            DEPENDS "${_package_inputs}" "${_package_script}" "${_aapt2}" "${_icon_python}" "${_icon_script}"
+                ${_icon_dependencies}
+            VERBATIM
         )
     endif()
-    file(GENERATE OUTPUT "${_stage_script}" CONTENT "${_stage_script_content}")
 
     add_custom_command(
         OUTPUT "${_keystore}"
@@ -544,72 +506,22 @@ endfunction()
 
     add_custom_command(
         OUTPUT "${_output}"
-        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_classes_dir}" "${_dex_dir}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_directory}"
-        COMMAND
-            "${CMAKE_COMMAND}" -E rm -f
-            "${_classes_jar}"
-            "${_resource_apk}"
-            "${_unaligned_apk}"
-            "${_aligned_apk}"
-            "${_output}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_classes_dir}" "${_dex_dir}"
-        COMMAND
-            "${_javac}"
-            -encoding UTF-8
-            -source 8
-            -target 8
-            -classpath "${_android_jar}"
-            -d "${_classes_dir}"
-            ${_sdl_java_sources}
-        COMMAND "${_jar}" cf "${_classes_jar}" -C "${_classes_dir}" .
-        COMMAND
-            "${_d8}"
-            --lib "${_android_jar}"
-            --min-api "${_min_api}"
-            --output "${_dex_dir}"
-            "${_classes_jar}"
-        ${_resource_setup_commands}
-        COMMAND
-            "${_aapt2}"
-            link
-            -o "${_resource_apk}"
-            -I "${_android_jar}"
-            --manifest "${_manifest}"
-            --min-sdk-version "${_min_api}"
-            --target-sdk-version "${_target_api}"
-            ${_link_resource_args}
-        COMMAND "${CMAKE_COMMAND}" -E copy "${_resource_apk}" "${_unaligned_apk}"
-        COMMAND
-            "${CMAKE_COMMAND}"
-            "-DBRIDGE_STAGE_DIR=${_stage_dir}"
-            "-DBRIDGE_ANDROID_ABI=${CMAKE_ANDROID_ARCH_ABI}"
-            "-DBRIDGE_CLASSES_DEX=${_dex_dir}/classes.dex"
-            -P "${_stage_script}"
-        COMMAND
-            "${CMAKE_COMMAND}" -E chdir "${_stage_dir}"
-            "${_zip}" -q -0 -r -u "${_unaligned_apk}" .
-        COMMAND "${_zipalign}" -P 16 -f 4 "${_unaligned_apk}" "${_aligned_apk}"
-        COMMAND
-            "${_apksigner}"
-            sign
-            --ks "${_keystore}"
-            --ks-key-alias androiddebugkey
-            --ks-pass pass:android
-            --key-pass pass:android
-            --out "${_output}"
-            "${_aligned_apk}"
-        COMMAND "${_apksigner}" verify "${_output}"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUTS=${_package_inputs}" -DOPERATION=apk -P "${_package_script}"
         DEPENDS
             "${_keystore}"
             "${_manifest}"
             "${_android_jar}"
-            "${_stage_script}"
+            "${_package_inputs}"
+            "${_package_script}"
+            "${_dex}"
+            "${_aapt2}"
+            "${_zip}"
+            "${_zipalign}"
+            "${_apksigner}"
+            ${_resource_flats}
+            ${_resource_ready}
             ${_asset_manifest}
             ${_asset_dependencies}
-            ${_icon_dependencies}
-            ${_icon_script}
-            ${_sdl_java_sources}
             "${_main_target}"
             "${_sdl_target}"
             ${_runtime_targets}
