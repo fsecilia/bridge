@@ -520,6 +520,9 @@ if(CMAKE_HOST_UNIX)
             add_test(NAME bridge.android.bundle-signature
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/android-bundle-signature/test_bundle_signature.py")
             set_tests_properties(bridge.android.bundle-signature PROPERTIES LABELS "android;packaging;signing")
+            add_test(NAME bridge.android.bundle-install
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/android-bundle-install/test_bundle_install.py")
+            set_tests_properties(bridge.android.bundle-install PROPERTIES LABELS "android;packaging;integration")
         else()
             message(WARNING "Bridge bundle signature integration tests unavailable: host jarsigner is required")
         endif()
