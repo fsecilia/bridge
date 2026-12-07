@@ -89,7 +89,12 @@ class PackagingFixture(unittest.TestCase):
 class PackagingTest(PackagingFixture):
     def test_incremental_and_failure_paths(self):
         self.configure()
-        self.assert_operations(self.build_game(), dex=True, resources=True, apk=True)
+        operations = self.build_game()
+        self.assert_operations(operations, dex=True, resources=True, apk=True)
+        dex = next(command for command in operations if command[0] == "d8")
+        link = next(command for command in operations if command[:2] == ["aapt2", "link"])
+        self.assertEqual(dex[dex.index("--min-api") + 1], "24")
+        self.assertEqual(link[link.index("--min-sdk-version") + 1], "24")
         entries = self.entries()
         self.assertEqual(entries["fixture-format"], b"binary")
         self.assertEqual(entries["lib/arm64-v8a/libmain.so"], b"libgame.so")
@@ -223,13 +228,21 @@ class NativeProducerTest(PackagingFixture):
             return report
 
     def test_real_elf_exports_for_both_abis(self):
+        self.system_libs.write_text(json.dumps({"libc.so": "21", "libm.so": "21"}))
         for abi in ("arm64-v8a", "x86_64"):
             with self.subTest(abi=abi):
                 self.build_libraries(abi)
+                # Link against a fixture with the system library's SONAME, not an actual NDK library.
+                self.build_elf("libm.so", abi, source="int math_probe(int n) { return n; }")
+                self.build_elf("libSDL3.so", abi, source="extern int math_probe(int); int probe(int n) { return math_probe(n); }",
+                               dependencies=("libm.so",))
+                (self.native / "libm.so").unlink()
                 hashes = {path.name: hashlib.sha256(path.read_bytes()).digest() for path in self.native.iterdir()}
                 self.configure_producer(abi)
                 self.build_producer()
-                self.assert_export(abi)
+                report = self.assert_export(abi)
+                sdl = next(entry for entry in report["libraries"] if entry["name"] == "libSDL3.so")
+                self.assertIn("libm.so", sdl["needed"])
                 self.assertEqual(hashes, {path.name: hashlib.sha256(path.read_bytes()).digest() for path in self.native.iterdir()})
                 _, operations = self.build_producer()
                 self.assertEqual(operations, [])

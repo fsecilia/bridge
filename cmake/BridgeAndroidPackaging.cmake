@@ -247,12 +247,20 @@ function(bridge_add_sdl_android_application)
         )
     endif()
 
+    # The NDK legacy toolchain sets CMAKE_SYSTEM_VERSION to 1 to bypass CMake's own Android handling.
+    # ANDROID_PLATFORM_LEVEL is the effective native API after NDK platform adjustments.
+    if(NOT "${ANDROID_PLATFORM_LEVEL}" MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR
+            "bridge_add_sdl_android_application(): ANDROID_PLATFORM_LEVEL must be a positive integer API level; "
+            "got '${ANDROID_PLATFORM_LEVEL}'"
+        )
+    endif()
     if(DEFINED ARG_MIN_API)
         set(_min_api "${ARG_MIN_API}")
     else()
-        set(_min_api "${CMAKE_SYSTEM_VERSION}")
+        set(_min_api "${ANDROID_PLATFORM_LEVEL}")
     endif()
-    foreach(_level IN ITEMS _min_api CMAKE_SYSTEM_VERSION ARG_TARGET_API ARG_COMPILE_API)
+    foreach(_level IN ITEMS _min_api ARG_TARGET_API ARG_COMPILE_API)
         if(NOT "${${_level}}" MATCHES "^[1-9][0-9]*$")
             message(FATAL_ERROR
                 "bridge_add_sdl_android_application(): ${_level} must be a positive integer API level; got '${${_level}}'"
@@ -261,9 +269,9 @@ function(bridge_add_sdl_android_application)
     endforeach()
     set(_target_api "${ARG_TARGET_API}")
     set(_compile_api "${ARG_COMPILE_API}")
-    if(_min_api LESS CMAKE_SYSTEM_VERSION)
+    if(_min_api LESS ANDROID_PLATFORM_LEVEL)
         message(FATAL_ERROR
-            "bridge_add_sdl_android_application(): MIN_API ${_min_api} is below native API ${CMAKE_SYSTEM_VERSION}"
+            "bridge_add_sdl_android_application(): MIN_API ${_min_api} is below native API ${ANDROID_PLATFORM_LEVEL}"
         )
     endif()
     if(_target_api LESS _min_api OR _compile_api LESS _target_api)
