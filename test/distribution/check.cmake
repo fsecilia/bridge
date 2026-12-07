@@ -38,9 +38,12 @@ endif()
 string(JSON _relative GET "${_manifest}" artifacts 0 path)
 string(JSON _validation GET "${_manifest}" artifacts 0 validation)
 string(JSON _checksum GET "${_manifest}" artifacts 0 sha256)
+string(JSON _revision GET "${_manifest}" artifacts 0 release_revision)
+string(JSON _version GET "${_manifest}" artifacts 0 version)
 file(SHA256 "${_artifact}" _actual)
 if(NOT "${_relative}" STREQUAL "windows-x64/example.zip" OR
-   NOT "${_checksum}" STREQUAL "${_actual}" OR NOT "${_validation}" STREQUAL "not_run")
+   NOT "${_checksum}" STREQUAL "${_actual}" OR NOT "${_validation}" STREQUAL "not_run" OR
+   NOT _revision STREQUAL "7" OR NOT _version STREQUAL "0.1.0")
     message(FATAL_ERROR "Collected manifest identity, checksum, or validation status is incorrect")
 endif()
 
@@ -53,6 +56,22 @@ file(READ "${_artifact}" _contents)
 if(NOT "${_contents}" STREQUAL "second")
     message(FATAL_ERROR "Coordinator did not collect the updated distribution")
 endif()
+
+# Producers must agree with the coordinator, including after reconfiguration.
+foreach(_identity IN ITEMS "0.2.0;7" "0.1.0;8")
+    list(GET _identity 0 _version)
+    list(GET _identity 1 _revision)
+    _distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_producer}" -G Ninja
+        "-DFIXTURE_VERSION=${_version}" "-DFIXTURE_REVISION=${_revision}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_coordinator}" --target fixture_distribution
+        RESULT_VARIABLE _result OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
+    if(_result STREQUAL "0" OR EXISTS "${_collected}/manifest.json" OR
+       NOT "${_stdout}${_stderr}" MATCHES "Distribution release identity mismatch")
+        message(FATAL_ERROR "Mismatched release identity was not rejected: ${_stdout}${_stderr}")
+    endif()
+endforeach()
+_distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_producer}" -G Ninja
+    -DFIXTURE_VERSION=0.1.0 -DFIXTURE_REVISION=7)
 
 # A build-tree recursion error is distinct from an unconfigured tree error.
 _distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_coordinator}" -G Ninja
@@ -92,6 +111,7 @@ file(WRITE "${_missing_recipe}"
     "set(BRIDGE_DISTRIBUTION_DIRECTORY [==[${_producer}/dist]==])\n"
     "set(BRIDGE_DISTRIBUTION_PLATFORM windows-x64)\n"
     "set(BRIDGE_DISTRIBUTION_VERSION 0.1.0)\n"
+    "set(BRIDGE_DISTRIBUTION_RELEASE_REVISION 7)\n"
     "set(BRIDGE_DISTRIBUTION_ARTIFACTS [==[windows-installer|missing.exe]==])\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DBRIDGE_DISTRIBUTION_RECIPE=${_missing_recipe}"
     -P "${BRIDGE_SOURCE_DIR}/scripts/bridge_distribution_manifest.cmake"

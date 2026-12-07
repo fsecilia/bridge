@@ -5,6 +5,13 @@ cmake_minimum_required(VERSION 3.31.6)
 project(BridgeDistributionFixture LANGUAGES NONE)
 include("${BRIDGE_SOURCE_DIR}/cmake/BridgeDistribution.cmake")
 
+if(NOT DEFINED FIXTURE_VERSION)
+    set(FIXTURE_VERSION 0.1.0)
+endif()
+if(NOT DEFINED FIXTURE_REVISION)
+    set(FIXTURE_REVISION 7)
+endif()
+
 if(FIXTURE_ROLE STREQUAL "producer")
     file(WRITE "${PROJECT_BINARY_DIR}/payload.txt" "${FIXTURE_PAYLOAD}")
     add_custom_target(fixture_package
@@ -17,7 +24,8 @@ if(FIXTURE_ROLE STREQUAL "producer")
         TARGET fixture_distribution
         OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/dist"
         PLATFORM windows-x64
-        VERSION 0.1.0
+        VERSION "${FIXTURE_VERSION}"
+        RELEASE_REVISION "${FIXTURE_REVISION}"
         ARTIFACTS "windows-zip|example.zip"
         DEPENDS fixture_package
     )
@@ -48,6 +56,8 @@ elseif(FIXTURE_ROLE STREQUAL "coordinator")
         TARGET fixture_distribution
         OUTPUT_DIRECTORY "${FIXTURE_OUTPUT_DIR}"
         EXPECTED_SOURCE "${FIXTURE_EXPECTED_SOURCE}"
+        VERSION "${FIXTURE_VERSION}"
+        RELEASE_REVISION "${FIXTURE_REVISION}"
         ${_ordinary}
         ${_workflow}
         ${_validation}

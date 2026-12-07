@@ -9,8 +9,9 @@ endif()
 include("${BRIDGE_DISTRIBUTION_RECIPE}")
 
 if(NOT "${BRIDGE_DISTRIBUTION_PLATFORM}" MATCHES "^[a-z0-9-]+$" OR
-   NOT "${BRIDGE_DISTRIBUTION_VERSION}" MATCHES "^[0-9A-Za-z.+-]+$")
-    message(FATAL_ERROR "Bridge distribution platform or version is invalid")
+   NOT "${BRIDGE_DISTRIBUTION_VERSION}" MATCHES "^[0-9A-Za-z.+-]+$" OR
+   NOT "${BRIDGE_DISTRIBUTION_RELEASE_REVISION}" MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "Bridge distribution platform, version, or release revision is invalid")
 endif()
 
 file(REMOVE "${BRIDGE_DISTRIBUTION_DIRECTORY}/manifest.json")
@@ -30,7 +31,7 @@ foreach(_artifact IN LISTS BRIDGE_DISTRIBUTION_ARTIFACTS)
         message(FATAL_ERROR "Requested distribution artifact does not exist: ${_path}")
     endif()
     file(SHA256 "${_path}" _sha256)
-    string(APPEND _json "${_separator}    {\"type\": \"${_type}\", \"platform\": \"${BRIDGE_DISTRIBUTION_PLATFORM}\", \"version\": \"${BRIDGE_DISTRIBUTION_VERSION}\", \"path\": \"${_filename}\", \"sha256\": \"${_sha256}\", \"validation\": \"not_run\"}")
+    string(APPEND _json "${_separator}    {\"type\": \"${_type}\", \"platform\": \"${BRIDGE_DISTRIBUTION_PLATFORM}\", \"version\": \"${BRIDGE_DISTRIBUTION_VERSION}\", \"release_revision\": ${BRIDGE_DISTRIBUTION_RELEASE_REVISION}, \"path\": \"${_filename}\", \"sha256\": \"${_sha256}\", \"validation\": \"not_run\"}")
     set(_separator ",\n")
 endforeach()
 string(APPEND _json "\n  ]\n}\n")

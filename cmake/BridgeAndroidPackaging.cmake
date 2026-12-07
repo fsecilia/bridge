@@ -279,7 +279,7 @@ function(bridge_add_sdl_android_application)
     endif()
     _bridge_android_gles_feature("${_gles_version}" BRIDGE_ANDROID_GLES_FEATURE)
 
-    if(ARG_VERSION_CODE)
+    if(DEFINED ARG_VERSION_CODE)
         set(_version_code "${ARG_VERSION_CODE}")
     else()
         set(_version_code 1)

@@ -102,3 +102,8 @@ _configure(invalid-target "must be a positive integer API level" -DTARGET_API=36
 _configure(invalid-compile "must be a positive integer API level" -DTARGET_API=36 -DCOMPILE_API=android-36)
 _configure(invalid-gles "GLES_VERSION must be major.minor or none" -DTARGET_API=36 -DCOMPILE_API=36 -DGLES_VERSION=three)
 _configure(oversized-gles "GLES_VERSION components must fit in 16 bits" -DTARGET_API=36 -DCOMPILE_API=36 -DGLES_VERSION=3.65536)
+
+_configure(version-code "" -DWRAPPER=ON -DTARGET_API=36 -DCOMPILE_API=36 -DVERSION_CODE=7)
+_contains("${_manifest}" "android:versionCode=\"7\"")
+_configure(zero-version "VERSION_CODE must be an integer" -DWRAPPER=ON -DTARGET_API=36 -DCOMPILE_API=36 -DVERSION_CODE=0)
+_configure(oversized-version "VERSION_CODE must be an integer" -DTARGET_API=36 -DCOMPILE_API=36 -DVERSION_CODE=2100000001)

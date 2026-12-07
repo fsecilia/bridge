@@ -202,12 +202,13 @@ bridge_add_distribution_target(
     OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/dist"
     PLATFORM windows-x64
     VERSION "${PROJECT_VERSION}"
+    RELEASE_REVISION 1
     ARTIFACTS "windows-zip|game.zip" "windows-installer|game.exe"
     DEPENDS game_zip game_installer
 )
 ```
 
-The target verifies each named artifact and writes `dist/manifest.json` with its type, platform, version, relative path, SHA-256 checksum, and `validation: not_run`. `not_run` means that neither Wine nor native runtime tests have been executed as part of this packaging operation. Nothing searches the output directory for files left by previous releases.
+The target verifies each named artifact and writes `dist/manifest.json` with its type, platform, version, positive integer release revision, relative path, SHA-256 checksum, and `validation: not_run`. `not_run` means that neither Wine nor native runtime tests have been executed as part of this packaging operation. Nothing searches the output directory for files left by previous releases.
 
 A separately configured host-native build tree may then coordinate one or more **other** build trees:
 
@@ -216,6 +217,8 @@ bridge_add_distribution_collection(
     TARGET game_distribution
     OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/dist"
     EXPECTED_SOURCE "${PROJECT_SOURCE_DIR}"
+    VERSION "${PROJECT_VERSION}"
+    RELEASE_REVISION 1
     BUILD_TREES "${PROJECT_SOURCE_DIR}/build/win32-release|game_distribution"
 )
 ```
@@ -224,7 +227,7 @@ To validate collected packages before publishing their manifest, provide an exec
 
 A producer can instead be a workflow preset, listed in `WORKFLOW_BUILD_TREES` with entries formatted as `<build-dir>|<workflow-preset>[|<launcher>]`. Bridge runs `cmake --workflow --preset <workflow-preset>` once from the expected source directory: with the coordinator's own CMake, or as `<launcher> cmake ...` inside the launched environment. The workflow's final step must build the producer's distribution target. Bridge removes `<build-dir>/dist/manifest.json` before the workflow starts, so a manifest from an earlier run cannot stand in for one the workflow did not write. Unlike an ordinary `BUILD_TREES` entry, the workflow producer may start without a configured build tree, and the workflow's own presets decide its cache settings on every run. Bridge checks the configured source identity after the workflow. For Steam Linux, the launcher is `runner/bridge-steamrt4.sh`; it reads the consumer's committed `steamrt4-sdk.image` unless `BRIDGE_STEAMRT4_SDK_IMAGE` overrides it. A failed configure, build, test, packaging step, or manifest check stops collection and leaves no published manifest. Different producer kinds can be combined under one collection target. The collection target runs in the terminal pool, so producer output streams while it builds.
 
-The collector calls `cmake --build` for each listed tree and copies only the manifest entries after verifying their checksums. It records platform-specific paths such as `windows-x64/game.zip` in `build/dist/manifest.json`. Each build tree must already be configured; the collector checks the configured source directory (not a Git revision) and refuses to invoke itself recursively. If a requested tree is not configured, a required target fails, or any artifact is missing or corrupt, the collection fails instead of silently skipping it. Bridge does not configure other toolchains, install their prerequisites, or depend on Wine to coordinate distributions.
+The collector calls `cmake --build` for each listed tree and copies only the manifest entries after verifying their checksums. Every producer must match the coordinator's expected `VERSION` and `RELEASE_REVISION`; older manifests without the release revision must be regenerated. It records platform-specific paths such as `windows-x64/game.zip` in `build/dist/manifest.json`. Each build tree must already be configured; the collector checks the configured source directory (not a Git revision) and refuses to invoke itself recursively. If a requested tree is not configured, a required target fails, or any artifact is missing or corrupt, the collection fails instead of silently skipping it. Bridge does not configure other toolchains, install their prerequisites, or depend on Wine to coordinate distributions.
 
 The coordinator is a build target, not an `ALL` dependency; ordinary application builds require none of the optional distribution environments. Each distribution still requires release validation on its native target platform before shipping.
 
