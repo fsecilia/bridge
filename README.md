@@ -238,7 +238,7 @@ Bridge's Android profiles use the NDK's supported CMake toolchain file and deplo
 
 SDK and runtime discovery happen separately after the Android target has been established. Bridge uses `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) to locate the SDK and prefers `<sdk>/platform-tools/adb` over a same-named host executable. Host-program fallback searches do not use Android target roots. Without an SDK setting, headless tests can use `adb` on `PATH`, but APK packaging requires an SDK.
 
-Bridge provides `android-x86_64-*` and `android-arm64-*` profiles for every Canon intent. The default Android platform is API 21 and can be overridden with `BRIDGE_ANDROID_PLATFORM`.
+Bridge provides `android-x86_64-*` and `android-arm64-*` profiles for every Canon intent. The default Android platform is API 24 and can be overridden with `BRIDGE_ANDROID_PLATFORM`.
 
 The Android runner selects exactly one online device that supports the target ABI. If multiple compatible devices are connected, set `BRIDGE_ANDROID_SERIAL` to the desired adb serial. The runner pushes each headless executable to `/data/local/tmp`, marks it executable, and runs it through `adb shell` while preserving target arguments, stdout, stderr, and exit status.
 
@@ -275,9 +275,13 @@ bridge_add_sdl_android_application(
     APPLICATION_ID com.example.game
     APPLICATION_NAME "Example Game"
     MAIN_TARGET main
+    TARGET_API 36
+    COMPILE_API 36
     ASSET_DIRECTORY "${CMAKE_SOURCE_DIR}/assets"
 )
 ```
+
+`TARGET_API` and `COMPILE_API` are required for Android packaging, including through `bridge_add_sdl_application()`. The application selects both in source-controlled configuration. Bridge requires the exact compile platform's `android.jar`; a newer installed platform is not a substitute. The target level is manifest metadata and does not need a separate installed platform when it differs from the compile level. `MIN_API` defaults to the effective native API selected by the NDK toolchain and cannot be lower than that API. Bridge requires `MIN_API <= TARGET_API <= COMPILE_API`. `GLES_VERSION` defaults to `3.0`, declares a required OpenGL ES feature, and accepts another `major.minor` version or `none` to omit the feature.
 
 `ASSET_DIRECTORY` copies the directory contents into the APK's `assets/` tree. `RUNTIME_TARGETS` can name additional shared-library targets that must ship beside `libmain.so` and `libSDL3.so`. Bridge rejects duplicate packaged targets and fails if two runtime libraries would overwrite the same staged library name. The packaging target exposes its APK path through the `BRIDGE_ANDROID_APK` target property.
 

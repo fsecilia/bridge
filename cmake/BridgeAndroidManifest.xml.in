@@ -7,6 +7,7 @@
     <uses-sdk
         android:minSdkVersion="@BRIDGE_ANDROID_MIN_API@"
         android:targetSdkVersion="@BRIDGE_ANDROID_TARGET_API@" />
+    @BRIDGE_ANDROID_GLES_FEATURE@
     <application
         android:allowBackup="false"
         android:extractNativeLibs="true"

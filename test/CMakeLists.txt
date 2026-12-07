@@ -66,6 +66,15 @@ _bridge_add_script_test(
 )
 
 _bridge_add_script_test(
+    bridge.packaging.android-sdk-policy
+    SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/android-sdk-policy/check.cmake"
+    LABELS packaging android configure
+    DEFINITIONS
+        "BRIDGE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "BRIDGE_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/android-sdk-policy"
+)
+
+_bridge_add_script_test(
     bridge.win32.environment.discovery
     SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/win32-environment.cmake"
     LABELS win32 environment
@@ -401,10 +410,12 @@ else()
 endif()
 
 if(ANDROID AND CMAKE_ANDROID_ARCH_ABI MATCHES "^(x86_64|arm64-v8a)$")
+    set(_bridge_graphics_target_api 36)
+    set(_bridge_graphics_compile_api 36)
     _bridge_find_android_packaging_environment(
+        "${_bridge_graphics_compile_api}"
         _bridge_android_packaging_available
         _bridge_android_jar
-        _bridge_android_target_api
         _bridge_aapt2
         _bridge_d8
         _bridge_zipalign

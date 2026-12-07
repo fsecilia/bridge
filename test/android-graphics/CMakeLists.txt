@@ -54,6 +54,8 @@ bridge_add_sdl_application(
     APPLICATION_NAME "Bridge Android Graphics"
     OUTPUT "${_bridge_apk}"
     MIN_API "${CMAKE_SYSTEM_VERSION}"
+    TARGET_API "${_bridge_graphics_target_api}"
+    COMPILE_API "${_bridge_graphics_compile_api}"
     ASSET_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets"
     RUNTIME_TARGETS bridge_android_graphics_runtime
 )

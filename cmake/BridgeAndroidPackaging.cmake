@@ -9,9 +9,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/BridgeApplicationIcons.cmake")
 
 function(
     _bridge_find_android_packaging_environment
+    COMPILE_API
     OUT_AVAILABLE
     OUT_ANDROID_JAR
-    OUT_TARGET_API
     OUT_AAPT2
     OUT_D8
     OUT_ZIPALIGN
@@ -24,7 +24,6 @@ function(
 )
     foreach(_out IN ITEMS
         "${OUT_ANDROID_JAR}"
-        "${OUT_TARGET_API}"
         "${OUT_AAPT2}"
         "${OUT_D8}"
         "${OUT_ZIPALIGN}"
@@ -52,27 +51,10 @@ function(
         return()
     endif()
 
-    file(GLOB _platform_directories LIST_DIRECTORIES TRUE "${_sdk_root}/platforms/android-*")
-    set(_android_jar "")
-    set(_target_api -1)
-    foreach(_platform_directory IN LISTS _platform_directories)
-        cmake_path(GET _platform_directory FILENAME _platform_name)
-        if (NOT _platform_name MATCHES "^android-([0-9]+)$")
-            continue()
-        endif()
-
-        set(_candidate_api "${CMAKE_MATCH_1}")
-        if (
-            EXISTS "${_platform_directory}/android.jar"
-            AND _candidate_api GREATER _target_api
-        )
-            set(_target_api "${_candidate_api}")
-            set(_android_jar "${_platform_directory}/android.jar")
-        endif()
-    endforeach()
-    if ("${_android_jar}" STREQUAL "")
+    set(_android_jar "${_sdk_root}/platforms/android-${COMPILE_API}/android.jar")
+    if(NOT EXISTS "${_android_jar}" OR IS_DIRECTORY "${_android_jar}")
         set(${OUT_REASON}
-            "no installed Android SDK platform with android.jar was found under ${_sdk_root}/platforms"
+            "requested Android compile SDK API ${COMPILE_API} is not installed: ${_android_jar}"
             PARENT_SCOPE
         )
         return()
@@ -123,7 +105,6 @@ function(
 
     set(${OUT_AVAILABLE} TRUE PARENT_SCOPE)
     set(${OUT_ANDROID_JAR} "${_android_jar}" PARENT_SCOPE)
-    set(${OUT_TARGET_API} "${_target_api}" PARENT_SCOPE)
     set(${OUT_AAPT2} "${_build_tools_root}/aapt2" PARENT_SCOPE)
     set(${OUT_D8} "${_build_tools_root}/d8" PARENT_SCOPE)
     set(${OUT_ZIPALIGN} "${_build_tools_root}/zipalign" PARENT_SCOPE)
@@ -163,6 +144,29 @@ function(_bridge_android_application_category_attribute FUNCTION CATEGORY OUT_AT
     set(${OUT_ATTRIBUTE} "android:appCategory=\"${CATEGORY}\"" PARENT_SCOPE)
 endfunction()
 
+# Encodes the GLES major and minor versions in the two 16-bit fields used by Android's uses-feature declaration.
+# A non-GLES application can omit the feature explicitly with GLES_VERSION none.
+function(_bridge_android_gles_feature VERSION OUT_FEATURE)
+    if(VERSION STREQUAL "none")
+        set(${OUT_FEATURE} "" PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT VERSION MATCHES "^([1-9][0-9]*)[.](0|[1-9][0-9]*)$")
+        message(FATAL_ERROR "GLES_VERSION must be major.minor or none; got '${VERSION}'")
+    endif()
+    set(_major "${CMAKE_MATCH_1}")
+    set(_minor "${CMAKE_MATCH_2}")
+    if(_major GREATER 65535 OR _minor GREATER 65535)
+        message(FATAL_ERROR "GLES_VERSION components must fit in 16 bits; got '${VERSION}'")
+    endif()
+    math(EXPR _hex "(${_major} << 16) | ${_minor}" OUTPUT_FORMAT HEXADECIMAL)
+    string(SUBSTRING "${_hex}" 2 -1 _digits)
+    string(LENGTH "${_digits}" _length)
+    math(EXPR _padding "8 - ${_length}")
+    string(REPEAT "0" ${_padding} _zeros)
+    set(${OUT_FEATURE} "<uses-feature android:glEsVersion=\"0x${_zeros}${_digits}\" android:required=\"true\" />" PARENT_SCOPE)
+endfunction()
+
 function(_bridge_android_require_shared_target TARGET_NAME ROLE OUT_TARGET)
     if(NOT TARGET "${TARGET_NAME}")
         message(FATAL_ERROR "bridge_add_sdl_android_application(): ${ROLE} target '${TARGET_NAME}' does not exist")
@@ -196,6 +200,9 @@ function(bridge_add_sdl_android_application)
         MAIN_TARGET
         OUTPUT
         MIN_API
+        TARGET_API
+        COMPILE_API
+        GLES_VERSION
         VERSION_CODE
         VERSION_NAME
         ASSET_DIRECTORY
@@ -219,7 +226,7 @@ function(bridge_add_sdl_android_application)
         )
     endif()
 
-    foreach(_required IN ITEMS TARGET APPLICATION_ID APPLICATION_NAME MAIN_TARGET)
+    foreach(_required IN ITEMS TARGET APPLICATION_ID APPLICATION_NAME MAIN_TARGET TARGET_API COMPILE_API)
         if(NOT ARG_${_required})
             message(FATAL_ERROR "bridge_add_sdl_android_application(): ${_required} is required")
         endif()
@@ -240,17 +247,37 @@ function(bridge_add_sdl_android_application)
         )
     endif()
 
-    if(ARG_MIN_API)
+    if(DEFINED ARG_MIN_API)
         set(_min_api "${ARG_MIN_API}")
     else()
         set(_min_api "${CMAKE_SYSTEM_VERSION}")
     endif()
-    if(NOT _min_api MATCHES "^[0-9]+$")
-        message(
-            FATAL_ERROR
-            "bridge_add_sdl_android_application(): MIN_API must be a numeric Android API level; got '${_min_api}'"
+    foreach(_level IN ITEMS _min_api CMAKE_SYSTEM_VERSION ARG_TARGET_API ARG_COMPILE_API)
+        if(NOT "${${_level}}" MATCHES "^[1-9][0-9]*$")
+            message(FATAL_ERROR
+                "bridge_add_sdl_android_application(): ${_level} must be a positive integer API level; got '${${_level}}'"
+            )
+        endif()
+    endforeach()
+    set(_target_api "${ARG_TARGET_API}")
+    set(_compile_api "${ARG_COMPILE_API}")
+    if(_min_api LESS CMAKE_SYSTEM_VERSION)
+        message(FATAL_ERROR
+            "bridge_add_sdl_android_application(): MIN_API ${_min_api} is below native API ${CMAKE_SYSTEM_VERSION}"
         )
     endif()
+    if(_target_api LESS _min_api OR _compile_api LESS _target_api)
+        message(FATAL_ERROR
+            "bridge_add_sdl_android_application(): require MIN_API <= TARGET_API <= COMPILE_API; "
+            "got ${_min_api}, ${_target_api}, ${_compile_api}"
+        )
+    endif()
+    if(DEFINED ARG_GLES_VERSION)
+        set(_gles_version "${ARG_GLES_VERSION}")
+    else()
+        set(_gles_version "3.0")
+    endif()
+    _bridge_android_gles_feature("${_gles_version}" BRIDGE_ANDROID_GLES_FEATURE)
 
     if(ARG_VERSION_CODE)
         set(_version_code "${ARG_VERSION_CODE}")
@@ -367,9 +394,9 @@ function(bridge_add_sdl_android_application)
     endif()
 
     _bridge_find_android_packaging_environment(
+        "${_compile_api}"
         _packaging_available
         _android_jar
-        _target_api
         _aapt2
         _d8
         _zipalign
@@ -383,13 +410,6 @@ function(bridge_add_sdl_android_application)
     if(NOT _packaging_available)
         message(FATAL_ERROR "Bridge Android packaging is unavailable: ${_packaging_reason}")
     endif()
-    if(_min_api GREATER _target_api)
-        message(
-            FATAL_ERROR
-            "bridge_add_sdl_android_application(): MIN_API ${_min_api} exceeds installed target API ${_target_api}"
-        )
-    endif()
-
     if(ARG_OUTPUT)
         set(_output "${ARG_OUTPUT}")
     else()
@@ -583,6 +603,7 @@ endfunction()
         DEPENDS
             "${_keystore}"
             "${_manifest}"
+            "${_android_jar}"
             "${_stage_script}"
             ${_asset_manifest}
             ${_asset_dependencies}

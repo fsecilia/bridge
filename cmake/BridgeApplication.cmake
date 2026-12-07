@@ -185,7 +185,8 @@ endfunction()
 # TARGET, and adds RUN_TARGET to build and start it.
 #
 # On Android, TARGET packages MAIN_TARGET as an APK through bridge_add_sdl_android_application().
-# ALL, OUTPUT, VERSION_NAME, VERSION_CODE, MIN_API, DEBUGGABLE, and APPLICATION_CATEGORY apply only there.
+# ALL, OUTPUT, VERSION_NAME, VERSION_CODE, MIN_API, TARGET_API, COMPILE_API, GLES_VERSION, DEBUGGABLE, and
+# APPLICATION_CATEGORY apply only there. TARGET_API and COMPILE_API are required on Android.
 # APPLICATION_CATEGORY is validated on every platform, so a typo fails on the host as well.
 # DEBUGGABLE is opt-in, including for optimized Release builds; never enable it implicitly.
 #
@@ -209,6 +210,7 @@ endfunction()
 #       LAUNCHER_SOURCES <source>...
 #       APPLICATION_ID <id> APPLICATION_NAME <name>
 #       [ALL] [DEBUGGABLE] [OUTPUT <apk>] [VERSION_NAME <name>] [VERSION_CODE <code>] [MIN_API <level>]
+#       [TARGET_API <level> COMPILE_API <level>] [GLES_VERSION <major.minor|none>]
 #       [APPLICATION_CATEGORY <category>] [ASSET_DIRECTORY <dir>] [RUNTIME_TARGETS <library>...]
 #       [SDL_RUNTIME bundle|system] [DESKTOP_INTEGRATION install|none] [INSTALL_COMPONENT <component>]
 #       (Linux installation only)
@@ -227,6 +229,9 @@ function(bridge_add_sdl_application)
         VERSION_NAME
         VERSION_CODE
         MIN_API
+        TARGET_API
+        COMPILE_API
+        GLES_VERSION
         ASSET_DIRECTORY
         ICON_DIRECTORY
         ADAPTIVE_ICON_BACKGROUND_COLOR
@@ -288,9 +293,9 @@ function(bridge_add_sdl_application)
         if(ARG_DEBUGGABLE)
             list(APPEND _optional DEBUGGABLE)
         endif()
-        foreach(_argument IN ITEMS OUTPUT VERSION_NAME VERSION_CODE MIN_API ASSET_DIRECTORY ICON_DIRECTORY
-                ADAPTIVE_ICON_BACKGROUND_COLOR APPLICATION_CATEGORY)
-            if(ARG_${_argument})
+        foreach(_argument IN ITEMS OUTPUT VERSION_NAME VERSION_CODE MIN_API TARGET_API COMPILE_API GLES_VERSION
+                ASSET_DIRECTORY ICON_DIRECTORY ADAPTIVE_ICON_BACKGROUND_COLOR APPLICATION_CATEGORY)
+            if(DEFINED ARG_${_argument})
                 list(APPEND _optional "${_argument}" "${ARG_${_argument}}")
             endif()
         endforeach()
