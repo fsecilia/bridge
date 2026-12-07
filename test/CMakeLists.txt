@@ -481,8 +481,27 @@ if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
         AND _bridge_package_ninja)
         add_test(NAME bridge.packaging.android-build-graph
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/android-package/test_package.py"
-                "${CMAKE_COMMAND}")
+                "${CMAKE_COMMAND}" PackagingTest)
         set_tests_properties(bridge.packaging.android-build-graph PROPERTIES LABELS "android;packaging;integration")
+        # Real ELF tests need host Clang/LLD and LLVM objcopy, but not an Android sysroot or device.
+        set(_native_tool_hints)
+        if(ANDROID)
+            get_filename_component(_native_tool_hints "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        endif()
+        foreach(_tool IN ITEMS clang ld.lld llvm-objcopy)
+            find_program(_bridge_native_${_tool} "${_tool}" HINTS ${_native_tool_hints} NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
+        endforeach()
+        if(_bridge_native_clang AND _bridge_native_ld.lld AND _bridge_native_llvm-objcopy)
+            add_test(NAME bridge.packaging.android-native-producer
+                COMMAND "${CMAKE_COMMAND}" -E env
+                    "BRIDGE_TEST_CLANG=${_bridge_native_clang}" "BRIDGE_TEST_OBJCOPY=${_bridge_native_llvm-objcopy}"
+                    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/android-package/test_package.py"
+                    "${CMAKE_COMMAND}" NativeProducerTest)
+            set_tests_properties(bridge.packaging.android-native-producer PROPERTIES LABELS "android;packaging;integration")
+        else()
+            message(WARNING "Bridge Android native producer integration test unavailable: host Clang, LLD and LLVM objcopy are required")
+        endif()
+
     else()
         message(WARNING "Bridge Android packaging graph test unavailable: host JDK, ZIP and Ninja are required")
     endif()

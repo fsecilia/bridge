@@ -359,6 +359,7 @@ function(bridge_add_sdl_android_application)
     set(_icon_python "")
     set(_icon_script "")
     set(_resource_flats "")
+    set(_resource_sources "")
     set(_resource_ready "")
     set(BRIDGE_ANDROID_ICON_ATTRIBUTE "")
     if(ARG_ICON_DIRECTORY)
@@ -380,11 +381,18 @@ function(bridge_add_sdl_android_application)
         set(_icon_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/bridge_icons.py")
         foreach(_density IN ITEMS mdpi hdpi xhdpi xxhdpi xxxhdpi)
             foreach(_name IN ITEMS ic_launcher ic_launcher_foreground ic_launcher_monochrome)
+                list(APPEND _resource_sources
+                    "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package/res/mipmap-${_density}/${_name}.png"
+                )
                 list(APPEND _resource_flats
                     "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package/compiled/mipmap-${_density}_${_name}.png.flat"
                 )
             endforeach()
         endforeach()
+        list(APPEND _resource_sources
+            "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package/res/values/colors.xml"
+            "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package/res/mipmap-anydpi-v26/ic_launcher.xml"
+        )
         list(APPEND _resource_flats
             "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package/compiled/values_colors.arsc.flat"
             "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-package/compiled/mipmap-anydpi-v26_ic_launcher.xml.flat"
@@ -478,7 +486,7 @@ function(bridge_add_sdl_android_application)
     if(_resource_flats)
         set(_resource_ready "${_package_dir}/resources.ready")
         add_custom_command(
-            OUTPUT "${_resource_ready}" ${_resource_flats}
+            OUTPUT "${_resource_ready}" ${_resource_flats} ${_resource_sources}
             COMMAND "${CMAKE_COMMAND}" "-DINPUTS=${_package_inputs}" -DOPERATION=resources -P "${_package_script}"
             DEPENDS "${_package_inputs}" "${_package_script}" "${_aapt2}" "${_icon_python}" "${_icon_script}"
                 ${_icon_dependencies}
@@ -533,7 +541,57 @@ function(bridge_add_sdl_android_application)
     else()
         add_custom_target("${ARG_TARGET}" DEPENDS "${_output}")
     endif()
+    set_property(TARGET "${ARG_TARGET}" PROPERTY BRIDGE_ANDROID_PACKAGE_INPUTS "${_package_inputs}")
+    set_property(TARGET "${ARG_TARGET}" PROPERTY BRIDGE_ANDROID_PRODUCER_DEPENDENCIES
+        "${_dex};${_manifest};${_resource_ready};${_resource_flats};${_resource_sources};${_asset_manifest};${_asset_dependencies};${_main_target};${_sdl_target};${_runtime_targets}")
     set_property(TARGET "${ARG_TARGET}" PROPERTY BRIDGE_ANDROID_APK "${_output}")
     set_property(TARGET "${ARG_TARGET}" PROPERTY BRIDGE_ANDROID_APPLICATION_ID "${ARG_APPLICATION_ID}")
     set_property(TARGET "${ARG_TARGET}" PROPERTY BRIDGE_ANDROID_ACTIVITY "org.libsdl.app.SDLActivity")
+endfunction()
+
+# Export one non-debuggable RelWithDebInfo application's native and common bundle inputs. This is deliberately
+# opt-in and always validates the current inputs; it does not depend on the APK or either signing identity.
+function(bridge_add_android_native_producer)
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "TARGET;APPLICATION_TARGET;OUTPUT" "")
+    if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES OR NOT ARG_TARGET OR NOT ARG_APPLICATION_TARGET
+        OR NOT ARG_OUTPUT)
+        message(FATAL_ERROR "bridge_add_android_native_producer(): TARGET, APPLICATION_TARGET and OUTPUT are required")
+    endif()
+    if(NOT ANDROID OR NOT CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" OR CMAKE_CONFIGURATION_TYPES)
+        message(FATAL_ERROR "Android native producers require a single-config RelWithDebInfo Android build")
+    endif()
+    if(NOT TARGET "${ARG_APPLICATION_TARGET}")
+        message(FATAL_ERROR "Unknown Android application target: ${ARG_APPLICATION_TARGET}")
+    endif()
+    get_target_property(_inputs "${ARG_APPLICATION_TARGET}" BRIDGE_ANDROID_PACKAGE_INPUTS)
+    get_target_property(_dependencies "${ARG_APPLICATION_TARGET}" BRIDGE_ANDROID_PRODUCER_DEPENDENCIES)
+    if(NOT _inputs OR NOT _dependencies)
+        message(FATAL_ERROR "Target is not a Bridge Android application: ${ARG_APPLICATION_TARGET}")
+    endif()
+    find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+    if(NOT CMAKE_OBJCOPY OR NOT EXISTS "${CMAKE_OBJCOPY}")
+        message(FATAL_ERROR "Android native producer requires the toolchain's CMAKE_OBJCOPY")
+    endif()
+    set(_system_libraries "${CMAKE_ANDROID_NDK}/meta/system_libs.json")
+    if(NOT EXISTS "${_system_libraries}")
+        message(FATAL_ERROR "Android native producer requires NDK system library metadata: ${_system_libraries}")
+    endif()
+    set(_output "${ARG_OUTPUT}")
+    cmake_path(ABSOLUTE_PATH _output BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" NORMALIZE)
+    set(_package_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/bridge_android_package.cmake")
+    set(_native_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/bridge_android_native.py")
+    cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${_output}" NORMALIZE _inside_build)
+    if(NOT _inside_build OR _output STREQUAL CMAKE_BINARY_DIR)
+        message(FATAL_ERROR "Android native producer output must be inside the build tree: ${_output}")
+    endif()
+    add_custom_target("${ARG_TARGET}"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUTS=${_inputs}" -DOPERATION=native-producer
+            "-DOUTPUT=${_output}" "-DPYTHON=${Python3_EXECUTABLE}" "-DOBJCOPY=${CMAKE_OBJCOPY}"
+            "-DSYSTEM_LIBRARIES=${_system_libraries}"
+            -P "${_package_script}"
+        DEPENDS ${_dependencies} "${_inputs}" "${_package_script}" "${_native_script}" "${CMAKE_OBJCOPY}" "${_system_libraries}"
+        BYPRODUCTS "${_output}"
+        VERBATIM
+    )
+    set_property(TARGET "${ARG_TARGET}" PROPERTY BRIDGE_ANDROID_NATIVE_INPUTS "${_output}")
 endfunction()

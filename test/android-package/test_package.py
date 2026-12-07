@@ -20,7 +20,7 @@ BRIDGE = HERE.parents[1]
 CMAKE = sys.argv.pop(1)
 
 
-class PackagingTest(unittest.TestCase):
+class PackagingFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="bridge packaging ")
         self.addCleanup(self.tmp.cleanup)
@@ -85,6 +85,8 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual(sum(command[:2] == ["aapt2", "link"] for command in operations), int(apk), operations)
         self.assertEqual(sum(command[:2] == ["apksigner", "verify"] for command in operations), int(apk), operations)
 
+
+class PackagingTest(PackagingFixture):
     def test_incremental_and_failure_paths(self):
         self.configure()
         self.assert_operations(self.build_game(), dex=True, resources=True, apk=True)
@@ -143,5 +145,175 @@ class PackagingTest(unittest.TestCase):
         self.build_game(error="Android runtime library name collision: libSDL3.so")
 
 
+class NativeProducerTest(PackagingFixture):
+    def setUp(self):
+        super().setUp()
+        self.clang = os.environ["BRIDGE_TEST_CLANG"]
+        self.objcopy = os.environ["BRIDGE_TEST_OBJCOPY"]
+        self.ndk = self.root / "ndk metadata fixture"
+        (self.ndk / "meta").mkdir(parents=True)
+        self.system_libs = self.ndk / "meta/system_libs.json"
+        self.system_libs.write_text(json.dumps({"libc.so": 1}))
+        self.output = self.build / "native.zip"
+        self.source = self.root / "probe.c"
+
+    def build_elf(self, name, abi, *, source="int probe(int n) { return n * 3; }", debug=True,
+                  alignment=16384, build_id=True, dependencies=()):
+        self.source.write_text(source + "\n")
+        triple = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}[abi]
+        self.run_command(self.clang, f"--target={triple}-linux-android24", "-shared", "-nostdlib", "-fuse-ld=lld",
+                         "-fPIC", "-O2", "-DNDEBUG", "-g" if debug else "-g0",
+                         "-Wl,--build-id" if build_id else "-Wl,--build-id=none",
+                         f"-Wl,-z,max-page-size={alignment}", f"-Wl,-soname,{name}",
+                         "-Wl,--no-undefined", self.source, *[self.native / dep for dep in dependencies],
+                         "-o", self.native / name)
+
+    def configure_producer(self, abi, *args):
+        self.configure("-DWITH_NATIVE_PRODUCER=ON", "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+                       f"-DCMAKE_ANDROID_ARCH_ABI={abi}", f"-DCMAKE_ANDROID_NDK={self.ndk}",
+                       f"-DCMAKE_OBJCOPY={self.objcopy}", *args)
+
+    def build_producer(self, error=None):
+        self.log.write_text("")
+        result = self.run_command(CMAKE, "--build", self.build, "--target", "game_native", error=error)
+        operations = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertFalse(any(command[0] in ("apksigner", "zipalign") or command[:2] == ["aapt2", "link"]
+                             for command in operations), operations)
+        self.assertFalse(self.apk.exists())
+        self.assertFalse(self.key.exists())
+        return result, operations
+
+    def build_libraries(self, abi):
+        self.build_elf("libextra.so", abi, source="int extra(int n) { return n * 3; }")
+        self.build_elf("libSDL3.so", abi)
+        self.build_elf("libgame.so", abi, source="extern int extra(int); int game(int n) { return extra(n); }",
+                       dependencies=("libextra.so",))
+
+    def assert_export(self, abi):
+        originals = {"libmain.so": "libgame.so", "libSDL3.so": "libSDL3.so", "libextra.so": "libextra.so"}
+        with zipfile.ZipFile(self.output) as archive:
+            report = json.loads(archive.read("producer.json"))
+            self.assertEqual(report["abi"], abi)
+            self.assertEqual(report["identity"], {"application_id": "com.example.game", "version_name": "1.0",
+                                                   "version_code": 7, "min_api": 24, "target_api": 35, "compile_api": 36})
+            self.assertEqual(set(report["common_files"]), {"AndroidManifest.xml", "dex/classes.dex", "assets/asset.txt",
+                *[f"res/{path.relative_to(self.package / 'res').as_posix()}" for path in (self.package / "res").rglob("*") if path.is_file()]})
+            self.assertEqual(len(report["java_sources"]), 2)
+            for name, value in report["common_files"].items():
+                self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), value)
+            self.assertEqual({entry["name"] for entry in report["libraries"]}, set(originals))
+            for entry in report["libraries"]:
+                name = entry["name"]
+                original = (self.native / originals[name]).read_bytes()
+                self.assertEqual(archive.read(entry["symbols"]), original)
+                self.assertEqual(entry["symbols_sha256"], hashlib.sha256(original).hexdigest())
+                runtime = archive.read(entry["runtime"])
+                self.assertLess(len(runtime), len(original))
+                self.assertEqual(entry["runtime_sha256"], hashlib.sha256(runtime).hexdigest())
+                self.assertTrue(entry["dwarf_sections"])
+                self.assertEqual(entry["min_load_alignment"], 16384)
+                if name == "libmain.so":
+                    self.assertIn("libextra.so", entry["needed"])
+                # Independent verification using the real object tool's section-dump operation.
+                runtime_file = self.root / "runtime.so"
+                runtime_file.write_bytes(runtime)
+                note = self.root / "build-id.note"
+                self.run_command(self.objcopy, "--dump-section", f".note.gnu.build-id={note}", runtime_file)
+                self.assertIn(bytes.fromhex(entry["build_id"]), note.read_bytes())
+            return report
+
+    def test_real_elf_exports_for_both_abis(self):
+        for abi in ("arm64-v8a", "x86_64"):
+            with self.subTest(abi=abi):
+                self.build_libraries(abi)
+                hashes = {path.name: hashlib.sha256(path.read_bytes()).digest() for path in self.native.iterdir()}
+                self.configure_producer(abi)
+                self.build_producer()
+                self.assert_export(abi)
+                self.assertEqual(hashes, {path.name: hashlib.sha256(path.read_bytes()).digest() for path in self.native.iterdir()})
+                _, operations = self.build_producer()
+                self.assertEqual(operations, [])
+        (self.package / "res/values/colors.xml").unlink()
+        _, operations = self.build_producer()
+        self.assertTrue(any(command[:2] == ["aapt2", "compile"] for command in operations))
+        self.assert_export("x86_64")
+        (self.assets / "asset.txt").unlink()
+        (self.assets / "replacement.txt").write_text("replacement")
+        self.output.write_bytes(b"stale or damaged producer archive")
+        self.build_producer()
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertNotIn("assets/asset.txt", archive.namelist())
+            self.assertEqual(archive.read("assets/replacement.txt"), b"replacement")
+
+    def test_elf_failures_and_missing_symbols(self):
+        abi = "arm64-v8a"
+        self.build_libraries(abi)
+        self.configure_producer(abi)
+        self.build_producer()
+        good = self.output.read_bytes()
+        for options, error in [
+            ({"abi": "x86_64"}, "ELF architecture does not match"),
+            ({"alignment": 4096}, "not 16 KB page aligned"),
+            ({"build_id": False}, "expected exactly one GNU build ID"),
+            ({"debug": False}, "application library lacks DWARF"),
+        ]:
+            with self.subTest(error=error):
+                self.build_elf("libgame.so", **{"abi": abi, **options})
+                self.build_producer(error=error)
+                self.assertEqual(self.output.read_bytes(), good)
+        self.build_libraries(abi)
+        self.build_elf("libextra.so", abi, source="int extra(int n) { return n * 3; }", debug=False)
+        result, _ = self.build_producer()
+        self.assertIn("dependency lacks DWARF", result)
+        with zipfile.ZipFile(self.output) as archive:
+            report = json.loads(archive.read("producer.json"))
+            self.assertFalse(next(entry for entry in report["libraries"] if entry["name"] == "libextra.so")["dwarf_sections"])
+        self.build_elf("libmissing.so", abi, source="int missing(int n) { return n; }")
+        self.build_elf("libgame.so", abi, source="extern int missing(int); int game(int n) { return missing(n); }",
+                       dependencies=("libmissing.so",))
+        self.build_producer(error="runtime dependency libmissing.so is not packaged or available at minSdk")
+        self.system_libs.write_text(json.dumps({"libc.so": 1, "libmissing.so": 26}))
+        self.build_producer(error="runtime dependency libmissing.so is not packaged or available at minSdk")
+        self.system_libs.write_text(json.dumps({"libc.so": 1, "libmissing.so": 24}))
+        self.build_producer()
+        self.system_libs.write_text(json.dumps({"libc.so": 1, "libextra.so": 1}))
+        self.build_producer(error="shadows an Android system library")
+        self.system_libs.write_text(json.dumps({"libc.so": 1}))
+        self.build_libraries(abi)
+        (self.native / "libgame.so").write_bytes(b"not ELF")
+        self.build_producer(error="expected little-endian ELF64")
+        self.build_libraries(abi)
+        manifest = self.package / "AndroidManifest.xml"
+        manifest.write_text(manifest.read_text().replace('debuggable="false"', 'debuggable="true"'))
+        self.build_producer(error="requires an explicitly non-debuggable Android manifest")
+
+
+    def test_stripping_failure_and_wrong_output(self):
+        abi = "arm64-v8a"
+        self.build_libraries(abi)
+        self.configure_producer(abi)
+        self.build_producer()
+        good = self.output.read_bytes()
+        unrelated = self.root / "unrelated.so"
+        self.run_command(self.objcopy, "--strip-unneeded", self.native / "libextra.so", unrelated)
+        wrapper = self.root / "objcopy-wrapper"
+        wrapper.write_text(f"#!{sys.executable}\nimport shutil, subprocess, sys\n"
+                           f"if sys.argv[1] == '--version':\n"
+                           f"    sys.exit(subprocess.call([{self.objcopy!r}, '--version']))\n"
+                           f"shutil.copyfile({str(unrelated)!r}, sys.argv[-1])\n")
+        wrapper.chmod(0o700)
+        self.configure_producer(abi, f"-DCMAKE_OBJCOPY={wrapper}")
+        self.build_producer(error="stripping changed ELF build_id")
+        self.assertEqual(self.output.read_bytes(), good)
+        wrapper.write_text(f"#!{sys.executable}\nimport subprocess, sys\n"
+                           f"if sys.argv[1] == '--version':\n"
+                           f"    sys.exit(subprocess.call([{self.objcopy!r}, '--version']))\n"
+                           "sys.exit(17)\n")
+        self.build_producer(error="returned non-zero exit status 17")
+        self.assertEqual(self.output.read_bytes(), good)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 1:
+        sys.argv.append("PackagingTest")
     unittest.main()

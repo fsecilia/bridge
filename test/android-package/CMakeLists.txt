@@ -6,7 +6,9 @@ project(AndroidPackagingFixture LANGUAGES NONE)
 
 # Host-only graph test with imported, non-ELF payload fixtures and controlled Android tool doubles.
 set(ANDROID TRUE)
-set(CMAKE_ANDROID_ARCH_ABI arm64-v8a)
+if(NOT DEFINED CMAKE_ANDROID_ARCH_ABI)
+    set(CMAKE_ANDROID_ARCH_ABI arm64-v8a)
+endif()
 set(CMAKE_SYSTEM_VERSION 24)
 include("${BRIDGE_SOURCE_DIR}/cmake/BridgeApplication.cmake")
 foreach(_name IN ITEMS main SDL3::SDL3 extra)
@@ -25,3 +27,7 @@ bridge_add_sdl_android_application(
     TARGET game APPLICATION_ID com.example.game APPLICATION_NAME Game MAIN_TARGET main RUNTIME_TARGETS extra
     TARGET_API 35 COMPILE_API 36 VERSION_CODE 7 ASSET_DIRECTORY "${FIXTURE}/assets" ${_icons}
 )
+
+if(WITH_NATIVE_PRODUCER)
+    bridge_add_android_native_producer(TARGET game_native APPLICATION_TARGET game OUTPUT "${CMAKE_BINARY_DIR}/native.zip")
+endif()

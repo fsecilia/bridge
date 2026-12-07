@@ -296,6 +296,24 @@ The APK build graph separates Java compilation/DEX generation, launcher resource
 
 APK assembly stages a fresh payload, aligns it with `zipalign -P 16`, signs a candidate with the existing build-local debug key, verifies it with `apksigner`, and replaces the APK only after successful verification. A failed build can leave the previous successful development APK on disk; it is not the result of that failed invocation. This is not the production distribution publication protocol. No release credentials are used by these steps.
 
+### Native bundle input producer
+
+Opt in for a shipping Android application in a single-config RelWithDebInfo build. The producer reuses the application's native library, DEX and generated resource targets, but does not depend on the development APK or generate a signing identity. It requires host Python 3.9 or newer, the toolchain's `CMAKE_OBJCOPY`, and the NDK's `meta/system_libs.json`.
+
+```cmake
+bridge_add_android_native_producer(
+    TARGET game_native
+    APPLICATION_TARGET game
+    OUTPUT "${CMAKE_BINARY_DIR}/android-native-inputs.zip"
+)
+```
+
+The target writes a build-local interchange ZIP, not an APK, AAB or upload artifact. Its `producer.json` records application/version/SDK identity, ABI, DEX, resource and asset digests, Java source digests, SDK and NDK metadata digests, and per-library build IDs, dependency names, symbol availability and digests. The archive contains the text `AndroidManifest.xml`, `dex/classes.dex`, generated `res/` files and `assets/`, stripped `lib/<abi>/` libraries, and byte-identical unstripped `symbols/<abi>/` libraries under their packaged names. Resource sources rather than AAPT2 compiled flats are the shared representation: compiled files may encode build-local source paths.
+
+Bridge checks ELF64 architecture, GNU build IDs, 16 KB load-segment alignment, and declared runtime dependencies against the explicit packaged library names and NDK system library metadata at the manifest minimum API. Declare additional shared libraries with `RUNTIME_TARGETS`; a missing non-system dependency is an error, not an implicit copy from a host installation. Libraries loaded dynamically by application code still need an explicit declaration. Bridge strips only a private copy and checks that its build ID, dynamic dependency metadata and virtual load ranges still match. The main library must contain DWARF information and line sections. Dependencies without these sections are retained, reported with a warning, and identified in the manifest; section presence is not proof of complete crash symbolication.
+
+The explicit producer target always regenerates and validates the archive from the current build inputs, while compilation and resource preparation remain incremental. It replaces the previous ZIP only after success. Failed invocations may leave the previous ZIP, which must not be used as the new result. The coordinator will establish cross-ABI agreement, full source/tool provenance, release freshness, final symbol format and artifact publication separately. No production bundle target is provided by this operation.
+
 ### Manual Android upload-key administration
 
 Use `scripts/bridge_android_upload_key.py` with Python 3.9 or newer and JDK 11 or newer on a POSIX host. This is an explicitly invoked administrative script, not part of the APK build graph. The consuming application chooses a private directory outside its source and build trees and supplies its Android application ID. Bridge refuses to overwrite an existing directory, even if it is empty. Native Windows ACL enforcement is not implemented; the script refuses to run there rather than claiming its private-file permissions are secure.
