@@ -4,6 +4,7 @@
 
 """Real JDK integration checks using disposable upload identities only."""
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -60,6 +61,8 @@ class UploadKeyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"SHA-256 fingerprint: {self.fingerprint}", result.stdout)
         self.assertRegex(result.stdout, r"Certificate expires: \d{4}-\d{2}-\d{2}T.*Z")
+        expiry = datetime.fromisoformat(re.search(r"Certificate expires: (.*)Z", result.stdout).group(1) + "+00:00")
+        self.assertLess(abs(expiry - datetime.now(timezone.utc) - timedelta(days=36525)), timedelta(days=1))
         self.assertNotIn(PASSWORD, result.stdout + result.stderr)
         self.assertEqual(self.identity.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.identity / "upload.p12").stat().st_mode & 0o777, 0o600)
@@ -70,6 +73,24 @@ class UploadKeyTest(unittest.TestCase):
         result = self.run_script("provision", str(self.identity), "--application-id", "com.example.fixture")
         self.expect_failure(result, "refusing to overwrite")
         self.assertEqual(before, {path.name: path.read_bytes() for path in self.identity.iterdir()})
+
+    def test_provision_creates_private_ancestors(self):
+        parent = self.root / "existing-parent"
+        parent.mkdir(mode=0o755)
+        parent.chmod(0o755)
+        directory = parent / "missing" / "nested" / "identity"
+        result = self.run_script("provision", str(directory), "--application-id", "com.example.fixture")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
+        for path in (parent / "missing", directory.parent, directory):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+
+    def test_provision_refuses_existing_empty_directory(self):
+        directory = self.root / "empty"
+        directory.mkdir(mode=0o700)
+        result = self.run_script("provision", str(directory), "--application-id", "com.example.fixture")
+        self.expect_failure(result, "refusing to overwrite")
+        self.assertEqual(list(directory.iterdir()), [])
 
     def test_wrong_password(self):
         environment = self.environment | {PASSWORD_ENV: "incorrect-fixture-password"}
@@ -124,7 +145,7 @@ class UploadKeyTest(unittest.TestCase):
         self.expect_failure(self.run_script("inspect", str(directory)), "CertificateExpiredException")
 
     def test_concurrent_provision_refuses_second_writer(self):
-        directory = self.root / "concurrent"
+        directory = self.root / "concurrent-parent" / "concurrent"
         command = [sys.executable, str(SCRIPT), "provision", str(directory), "--application-id", "com.example.fixture"]
         with subprocess.Popen(command, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
             result = self.run_script(*command[2:])
@@ -170,11 +191,12 @@ class UploadKeyTest(unittest.TestCase):
         self.expect_failure(self.run_script("inspect", str(self.identity), environment=environment), "secure password prompt unavailable")
 
     def test_missing_keytool_does_not_create_directory(self):
-        directory = self.root / "missing-tool"
+        directory = self.root / "missing-parent" / "missing-tool"
         result = self.run_script("provision", str(directory), "--application-id", "com.example.fixture",
                                  environment=self.environment | {"PATH": ""})
         self.expect_failure(result, "JDK tool 'keytool' was not found")
         self.assertFalse(directory.exists())
+        self.assertFalse(directory.parent.exists())
 
 
 if __name__ == "__main__":

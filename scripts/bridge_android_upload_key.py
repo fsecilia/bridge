@@ -22,7 +22,7 @@ TOOL_PASSWORD_ENV = "BRIDGE_ANDROID_KEYTOOL_PASSWORD"
 KEYSTORE_NAME = "upload.p12"
 CERTIFICATE_NAME = "upload-certificate.pem"
 ALIAS = "upload"
-VALIDITY_DAYS = 10950
+VALIDITY_DAYS = 36525
 
 
 def require_private(path: Path, directory=False):
@@ -116,6 +116,8 @@ def provision(directory, application_id, password):
         raise ValueError("application ID must be a dot-separated Android application identifier")
     keytool = find_tool("keytool")
     find_tool("java")
+    # Missing ancestors inherit the private umask; existing ancestors retain their permissions.
+    directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Exclusive directory creation prevents overwriting an identity, including concurrent provisioning.
     directory.mkdir(mode=0o700)
     try:
@@ -140,7 +142,7 @@ def provision(directory, application_id, password):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         f"Use a JDK 11+ on a POSIX host. Credentials are never build outputs. Select a private external directory "
-        f"explicitly or via {DIRECTORY_ENV}; provision requires a nonexistent directory with an existing parent. "
+        f"explicitly or via {DIRECTORY_ENV}; provision creates missing parents but requires a nonexistent identity directory. "
         f"Passwords are prompted without echo, or supplied through {PASSWORD_ENV} or a private UTF-8 file named by "
         f"{PASSWORD_FILE_ENV}. The password is never saved by this script. Inspect verifies the certificate, "
         "its validity and the matching private key; an expected fingerprint also authorizes the identity."))
