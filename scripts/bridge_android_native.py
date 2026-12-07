@@ -144,6 +144,34 @@ def manifest_identity(data, compile_api):
     return identity
 
 
+def parse_system_libraries(data, path):
+    """Read positive API levels, including the decimal strings emitted by the NDK."""
+    def unique_entries(pairs):
+        entries = {}
+        for name, api in pairs:
+            if name in entries:
+                raise ValueError(f"{path}: duplicate NDK system library {name!r}")
+            entries[name] = api
+        return entries
+
+    try:
+        entries = json.loads(data, object_pairs_hook=unique_entries)
+    except (json.JSONDecodeError, UnicodeError) as error:
+        raise ValueError(f"{path}: invalid NDK system library metadata: {error}") from error
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError(f"{path}: invalid NDK system library metadata: expected a nonempty object")
+    result = {}
+    for name, api in entries.items():
+        if not re.fullmatch(r"lib[A-Za-z0-9_.+-]+\.so", name):
+            raise ValueError(f"{path}: invalid NDK system library name {name!r}")
+        if isinstance(api, str) and re.fullmatch(r"[1-9][0-9]*", api):
+            api = int(api)
+        if type(api) is not int or api <= 0:
+            raise ValueError(f"{path}: invalid NDK system library API level for {name}: {api!r}")
+        result[name] = api
+    return result
+
+
 def export(args):
     names = [name for name, _ in args.library]
     if not {"libmain.so", "libSDL3.so"}.issubset(names) or len(set(names)) != len(names):
@@ -151,10 +179,7 @@ def export(args):
     if any(not re.fullmatch(r"lib[A-Za-z0-9_.+-]+\.so", name) for name in names):
         raise ValueError("invalid Android runtime library name")
     system_data = args.system_libraries.read_bytes()
-    system_libraries = json.loads(system_data)
-    if not isinstance(system_libraries, dict) or not system_libraries or any(
-            not isinstance(name, str) or type(api) is not int or api <= 0 for name, api in system_libraries.items()):
-        raise ValueError("invalid NDK system library metadata")
+    system_libraries = parse_system_libraries(system_data, args.system_libraries)
     if set(names) & system_libraries.keys():
         raise ValueError("a packaged runtime library shadows an Android system library")
     manifest = args.manifest.read_bytes()

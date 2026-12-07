@@ -153,7 +153,7 @@ class NativeProducerTest(PackagingFixture):
         self.ndk = self.root / "ndk metadata fixture"
         (self.ndk / "meta").mkdir(parents=True)
         self.system_libs = self.ndk / "meta/system_libs.json"
-        self.system_libs.write_text(json.dumps({"libc.so": 1}))
+        self.system_libs.write_text(json.dumps({"libc.so": "21"}))
         self.output = self.build / "native.zip"
         self.source = self.root / "probe.c"
 
@@ -272,13 +272,13 @@ class NativeProducerTest(PackagingFixture):
         self.build_elf("libgame.so", abi, source="extern int missing(int); int game(int n) { return missing(n); }",
                        dependencies=("libmissing.so",))
         self.build_producer(error="runtime dependency libmissing.so is not packaged or available at minSdk")
-        self.system_libs.write_text(json.dumps({"libc.so": 1, "libmissing.so": 26}))
+        self.system_libs.write_text(json.dumps({"libc.so": "21", "libmissing.so": "26"}))
         self.build_producer(error="runtime dependency libmissing.so is not packaged or available at minSdk")
-        self.system_libs.write_text(json.dumps({"libc.so": 1, "libmissing.so": 24}))
+        self.system_libs.write_text(json.dumps({"libc.so": "21", "libmissing.so": "24"}))
         self.build_producer()
-        self.system_libs.write_text(json.dumps({"libc.so": 1, "libextra.so": 1}))
+        self.system_libs.write_text(json.dumps({"libc.so": "21", "libextra.so": "21"}))
         self.build_producer(error="shadows an Android system library")
-        self.system_libs.write_text(json.dumps({"libc.so": 1}))
+        self.system_libs.write_text(json.dumps({"libc.so": "21"}))
         self.build_libraries(abi)
         (self.native / "libgame.so").write_bytes(b"not ELF")
         self.build_producer(error="expected little-endian ELF64")
@@ -287,6 +287,32 @@ class NativeProducerTest(PackagingFixture):
         manifest.write_text(manifest.read_text().replace('debuggable="false"', 'debuggable="true"'))
         self.build_producer(error="requires an explicitly non-debuggable Android manifest")
 
+
+    def test_system_library_metadata(self):
+        abi = "arm64-v8a"
+        self.build_libraries(abi)
+        self.configure_producer(abi)
+        self.build_producer()
+        good = self.output.read_bytes()
+        for api in ("0", "-1", "21.0", " 21", "٢١", "current", True, None, 0, -1, 21.0, []):
+            with self.subTest(api=api):
+                self.system_libs.write_text(json.dumps({"libc.so": api}))
+                self.build_producer(error="invalid NDK system library API level for libc.so")
+                self.assertEqual(self.output.read_bytes(), good)
+        for data, error in [
+            ("{}", "expected a nonempty object"),
+            ("[]", "expected a nonempty object"),
+            ('{"libc.so":', "invalid NDK system library metadata"),
+            ('{"libc.so": "21", "libc.so": "24"}', "duplicate NDK system library"),
+            ('{"libc": "21"}', "invalid NDK system library name"),
+        ]:
+            with self.subTest(data=data):
+                self.system_libs.write_text(data)
+                self.build_producer(error=error)
+                self.assertEqual(self.output.read_bytes(), good)
+        self.system_libs.write_text(json.dumps({"libc.so": 21}))
+        self.build_producer()
+        self.assert_export(abi)
 
     def test_stripping_failure_and_wrong_output(self):
         abi = "arm64-v8a"
