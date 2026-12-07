@@ -472,6 +472,21 @@ else()
     message(WARNING "Bridge icon packaging tests unavailable: host Python 3 was not found")
 endif()
 
+# Upload-key administration uses host tools, not the Android SDK or a device.
+if(CMAKE_HOST_UNIX)
+    find_program(_bridge_upload_java java NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
+    find_program(_bridge_upload_keytool keytool NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
+    if(Python3_Interpreter_FOUND AND _bridge_upload_java AND _bridge_upload_keytool)
+        add_test(NAME bridge.android.upload-key
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/android-upload-key/test_upload_key.py")
+        set_tests_properties(bridge.android.upload-key PROPERTIES LABELS "android;packaging;signing")
+    else()
+        message(WARNING "Bridge upload-key integration tests unavailable: host Python 3 and JDK are required")
+    endif()
+else()
+    message(STATUS "Bridge upload-key integration tests unavailable: private Windows ACL enforcement is not implemented")
+endif()
+
 # Platform-neutral applications. The desktop fixture builds and runs real
 # programs; on Android, the graphics APK above is packaged through the same API.
 if(NOT ANDROID)

@@ -292,6 +292,20 @@ The packaging path uses a build-local debug signing key. **Debug signing does no
 
 The optional `APPLICATION_CATEGORY` argument to `bridge_add_sdl_android_application()` (also forwarded by `bridge_add_sdl_application()` on Android) sets the manifest's `android:appCategory`. It must be one of Android's categories: `accessibility`, `audio`, `game`, `image`, `maps`, `news`, `productivity`, `social`, or `video`. Without it, the manifest declares no category. `bridge_add_sdl_application()` rejects an invalid category on every platform. A game should pass `game`: for apps targeting API 36 or later, Android ignores orientation, resizability, and aspect-ratio restrictions on displays at least 600dp wide, such as tablets and unfolded foldables, and games are exempt.
 
+### Manual Android upload-key administration
+
+Use `scripts/bridge_android_upload_key.py` with Python 3.9 or newer and JDK 11 or newer on a POSIX host. This is an explicitly invoked administrative script, not part of the APK build graph. The consuming application chooses a private directory outside its source and build trees and supplies its Android application ID. Bridge refuses to overwrite an existing directory, even if it is empty. Native Windows ACL enforcement is not implemented; the script refuses to run there rather than claiming its private-file permissions are secure.
+
+```sh
+python3 scripts/bridge_android_upload_key.py provision /path/to/new/upload-identity --application-id com.example.game
+python3 scripts/bridge_android_upload_key.py inspect /path/to/new/upload-identity
+python3 scripts/bridge_android_upload_key.py inspect /path/to/new/upload-identity --expected-fingerprint-file /path/to/public-pin.sha256
+```
+
+Provisioning uses `keytool` to generate a PKCS#12 keystore (`upload.p12`, alias `upload`) with a 3072-bit RSA key, SHA-256 certificate signature, and 10,950-day validity. It exports `upload-certificate.pem`, then verifies that the certificate matches the keystore and that the private key can sign a challenge verified by that certificate. Inspection reports the certificate's SHA-256 fingerprint and UTC expiry, without modifying either file. Authorization requires an independently committed public fingerprint; an application ID is only a certificate label. The optional pin file accepts one 64-digit hex fingerprint, with or without colon separators, and ignores blank lines and `#` comments. An absent or invalid pin is an error when verification is requested.
+
+The directory must have an existing parent and owner-only access after creation. The private keystore must also exclude group and other access. Set `BRIDGE_ANDROID_SIGNING_DIRECTORY` at execution time to omit the directory argument. The script securely prompts for a password (with confirmation on provision), or reads exactly one of `BRIDGE_ANDROID_SIGNING_PASSWORD` and `BRIDGE_ANDROID_SIGNING_PASSWORD_FILE`. The latter must name an owner-only regular UTF-8 file with a single password line. Passwords are not stored by the script or passed in process arguments; only the JDK child that needs the secret receives its value through the environment. Avoid supplying secrets through shell history. Use a strong unique password and maintain independent encrypted backups of the keystore and password. Share only the exported public certificate or fingerprint. A failed or interrupted provision may leave a private directory with a valid key; inspect it before moving or removing it. Never automatically generate a replacement for a missing production key.
+
 ### Android application runner
 
 Bridge can attach a developer run target to a packaged Android application. The run target depends on the APK, selects a compatible online device when invoked, installs or updates the package, stops any previous instance, and launches its Android activity. Device selection follows the same rule as headless execution: if more than one compatible device is online, set `BRIDGE_ANDROID_SERIAL`.
