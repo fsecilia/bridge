@@ -472,6 +472,15 @@ else()
     message(WARNING "Bridge icon packaging tests unavailable: host Python 3 was not found")
 endif()
 
+# Publication transactions use real POSIX filesystems and process locks, without SDKs.
+if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
+    add_test(NAME bridge.distribution.publication
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/distribution/test_publish.py")
+    set_tests_properties(bridge.distribution.publication PROPERTIES LABELS "distribution;packaging;integration")
+elseif(CMAKE_HOST_UNIX)
+    message(WARNING "Bridge publication tests unavailable: host Python 3 was not found")
+endif()
+
 # Exercise the host build graph with real Java/ZIP tools and controlled Android packaging tool doubles.
 if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
     foreach(_tool IN ITEMS javac jar keytool zip ninja)
