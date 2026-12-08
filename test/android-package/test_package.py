@@ -426,6 +426,9 @@ class NativeProducerTest(PackagingFixture):
         resolve(error="bundletool 1.17.0 or newer", FIXTURE_BUNDLETOOL_VERSION="1.16.0")
         resolve(error="bundletool 1.17.0 or newer", FIXTURE_BUNDLETOOL_VERSION="unrecognized")
         data = descriptions[1].read_bytes()
+        descriptions[1].write_bytes(b'{"schema": 1, ' + data.lstrip()[1:])
+        resolve(error=f"{descriptions[1]}: duplicate JSON key: schema")
+        descriptions[1].write_bytes(data)
         modified = json.loads(data)
         modified["compile_api"] = 35
         descriptions[1].write_text(json.dumps(modified))

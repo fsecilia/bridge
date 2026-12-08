@@ -22,9 +22,6 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-from bridge_distribution_publish import digest as file_digest
-
-
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 PAGE_SIZE = 16 * 1024
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -32,6 +29,14 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def file_digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def inspect_elf(path, abi, *, debug_only=False):

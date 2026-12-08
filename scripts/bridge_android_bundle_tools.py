@@ -18,9 +18,8 @@ import subprocess
 import sys
 import zipfile
 
-from bridge_android_bundle import entries, unique_object
-
-from bridge_distribution_publish import digest, read_json, require
+from bridge_android_bundle import entries, require, unique_object
+from bridge_android_native import file_digest
 
 ABIS = {"arm64-v8a", "x86_64"}
 
@@ -47,7 +46,7 @@ def version(*command):
 
 
 def record(path, reported_version=None):
-    result = {"path": str(path), "sha256": digest(path)}
+    result = {"path": str(path), "sha256": file_digest(path)}
     if reported_version is not None:
         result["version"] = reported_version
     return result
@@ -57,7 +56,10 @@ def resolve(aapt2, bundletool, java, descriptions, compile_api):
     require(len(descriptions) == len(ABIS), "exactly two configured producer tool descriptions are required")
     producers = {}
     for description in descriptions:
-        data = read_json(description)
+        try:
+            data = json.loads(description.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+        except ValueError as error:
+            raise ValueError(f"{description}: {error}") from error
         require(isinstance(data, dict) and data.get("schema") == 1 and
                 data.get("abi") in ABIS and data.get("configuration") == "RelWithDebInfo",
                 f"invalid Android producer tool description: {description}")
@@ -66,7 +68,7 @@ def resolve(aapt2, bundletool, java, descriptions, compile_api):
         require(data.get("compile_api") == compile_api, f"{description}: compile API differs from expected {compile_api}")
         require(description.name.endswith(".zip.tools.json"), f"invalid producer tool sidecar name: {description}")
         archive = description.with_name(description.name.removesuffix(".tools.json"))
-        require(archive.is_file() and digest(archive) == data.get("archive_sha256"),
+        require(archive.is_file() and file_digest(archive) == data.get("archive_sha256"),
                 f"producer archive and tool description disagree: {archive}")
         with zipfile.ZipFile(archive) as source:
             require("producer.json" in entries(source), f"producer manifest missing: {archive}")
