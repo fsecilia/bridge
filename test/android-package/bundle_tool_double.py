@@ -23,7 +23,9 @@ def option(flag):
 
 
 if mode == "aapt2-bundle":
-    if args[0] == "compile":
+    if args[0] == "version":
+        print("Android Asset Packaging Tool (aapt) 2.0-fixture")
+    elif args[0] == "compile":
         for path in Path(value("--dir")).rglob("*"):
             if path.is_file():
                 (Path(value("-o")) / f"{path.parent.name}_{path.name}.flat").write_bytes(path.read_bytes())
@@ -39,10 +41,15 @@ if mode == "aapt2-bundle":
             archive.writestr("res/mipmap/icon.png", b"linked icon")
     else:
         raise ValueError(args)
-elif mode == "java-bundle":
+elif mode in ("java-bundle", "java"):
+    if args == ["-version"]:
+        print("fixture Java version")
+        sys.exit(0)
     assert args[0] == "-jar" and Path(args[1]).is_file()
     command = args[2]
-    if command == "build-bundle":
+    if command == "version":
+        print(os.getenv("FIXTURE_BUNDLETOOL_VERSION", "1.18.3"))
+    elif command == "build-bundle":
         with zipfile.ZipFile(option("--modules")) as module, zipfile.ZipFile(option("--output"), "w") as bundle:
             bundle.writestr("BundleConfig.pb", Path(option("--config")).read_bytes())
             bundle.writestr("base/native.pb", b"targeting fixture")

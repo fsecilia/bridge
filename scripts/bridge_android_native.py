@@ -22,6 +22,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+from bridge_distribution_publish import digest as file_digest
+
 
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 PAGE_SIZE = 16 * 1024
@@ -191,6 +193,7 @@ def export(args):
         "android_jar_sha256": digest(args.android_jar.read_bytes()),
         "system_libraries_sha256": digest(system_data),
         "objcopy_version": subprocess.check_output([str(args.objcopy), "--version"], text=True).strip(),
+        "objcopy_sha256": file_digest(args.objcopy),
         "java_sources": {}, "common_files": {}, "libraries": [],
     }
     for source in args.java:
@@ -273,8 +276,22 @@ def export(args):
                     "min_load_alignment": min(load[-1] for load in after["loads"]),
                 })
             archive.writestr("producer.json", json.dumps(metadata, indent=2, sort_keys=True) + "\n")
-        # Only expose a complete replacement; a failed invocation never reports the previous ZIP as its result.
+        # The sidecar binds the selected host tools to this exact portable export. The two file replacements
+        # are not a transaction: a reader must reject a mismatched pair, including after interruption.
+        for name in ("android_jar", "system_libraries", "objcopy"):
+            if file_digest(getattr(args, name)) != metadata[name + "_sha256"]:
+                raise ValueError(f"Android native producer tool changed during export: {name}")
+        tools = {"schema": 1, "abi": args.abi, "configuration": "RelWithDebInfo", "compile_api": args.compile_api,
+                 "archive_sha256": file_digest(candidate), "android_jar": str(args.android_jar.absolute()),
+                 "system_libraries": str(args.system_libraries.absolute()), "objcopy": str(args.objcopy.absolute()),
+                 "android_jar_sha256": metadata["android_jar_sha256"],
+                 "system_libraries_sha256": metadata["system_libraries_sha256"],
+                 "objcopy_sha256": metadata["objcopy_sha256"], "objcopy_version": metadata["objcopy_version"]}
+        description = work / "tools.json"
+        description.write_text(json.dumps(tools, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        # Only report success after both replacements. A mixed pair fails at tool resolution.
         candidate.replace(args.output)
+        description.replace(args.output.with_name(args.output.name + ".tools.json"))
     print(f"Android native inputs ({args.abi}): {args.output}")
 
 
@@ -291,7 +308,7 @@ def main():
     try:
         export(parser.parse_args())
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.SubprocessError) as error:
-        print(f"Android native producer: {error}; no new export was produced", file=sys.stderr)
+        print(f"Android native producer: {error}; export failed; do not use this invocation’s outputs", file=sys.stderr)
         return 1
     return 0
 

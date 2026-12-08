@@ -356,6 +356,69 @@ class NativeProducerTest(PackagingFixture):
         self.build_producer(error="returned non-zero exit status 17")
         self.assertEqual(self.output.read_bytes(), good)
 
+    def test_bundle_tool_selection(self):
+        descriptions = []
+        for abi in ("arm64-v8a", "x86_64"):
+            self.build_libraries(abi)
+            self.configure_producer(abi)
+            self.build_producer()
+            archive = self.root / f"{abi}.zip"
+            description = archive.with_name(archive.name + ".tools.json")
+            shutil.copyfile(self.output, archive)
+            shutil.copyfile(self.output.with_name(self.output.name + ".tools.json"), description)
+            descriptions.append(description)
+        for name in ("aapt2-bundle", "java-bundle"):
+            path = self.root / name
+            shutil.copyfile(HERE / "bundle_tool_double.py", path)
+            path.chmod(0o700)
+        jar = self.root / "bundletool-fixture.jar"
+        jar.write_text("not a real bundletool JAR")
+        command = [sys.executable, BRIDGE / "scripts/bridge_android_bundle_tools.py",
+                   "--aapt2", self.root / "aapt2-bundle", "--java", self.root / "java-bundle",
+                   "--bundletool", jar, "--compile-api", "36"]
+
+        def resolve(paths=descriptions, error=None, **env):
+            return self.run_command(*command, *[arg for path in paths for arg in ("--producer-tools", path)],
+                                    error=error, **env)
+
+        report = json.loads(resolve())
+        self.assertEqual(report["bundletool"]["version"], "1.18.3")
+        self.assertEqual(report["android_jar"]["path"], str(self.root / "sdk/platforms/android-36/android.jar"))
+        self.assertEqual(report["objcopy"]["path"], self.objcopy)
+        self.assertEqual(set(report["producers"]), {"arm64-v8a", "x86_64"})
+        # Exercise the same CMake entry point used by the compiler-free host coordinator.
+        host_bin = self.root / "host tools"
+        host_bin.mkdir()
+        shutil.copyfile(self.root / "java-bundle", host_bin / "java")
+        (host_bin / "java").chmod(0o700)
+        result = self.run_command(CMAKE, f"-DAAPT2={self.root / 'aapt2-bundle'}", f"-DBUNDLETOOL={jar}",
+                                  "-DCOMPILE_API=36", f"-DPRODUCER_TOOLS={';'.join(map(str, descriptions))}",
+                                  f"-DPython3_EXECUTABLE={sys.executable}", "-P",
+                                  BRIDGE / "scripts/bridge_android_bundle_tools.cmake",
+                                  PATH=f"{host_bin}{os.pathsep}{self.env['PATH']}")
+        self.assertIn('"version": "1.18.3"', result)
+        aapt2 = self.root / "aapt2-bundle"
+        aapt2.chmod(0o600)
+        resolve(error="not executable")
+        aapt2.chmod(0o700)
+        resolve([descriptions[0], descriptions[0]], error="duplicate producer tool ABI")
+        resolve([descriptions[0]], error="exactly two")
+        resolve(error="bundletool 1.17.0 or newer", FIXTURE_BUNDLETOOL_VERSION="1.16.0")
+        resolve(error="bundletool 1.17.0 or newer", FIXTURE_BUNDLETOOL_VERSION="unrecognized")
+        data = descriptions[1].read_bytes()
+        modified = json.loads(data)
+        modified["compile_api"] = 35
+        descriptions[1].write_text(json.dumps(modified))
+        resolve(error="compile API differs")
+        descriptions[1].write_bytes(data)
+        archive = self.root / "x86_64.zip"
+        original = archive.read_bytes()
+        archive.write_bytes(b"stale or mismatched archive")
+        resolve(error="archive and tool description disagree")
+        archive.write_bytes(original)
+        sdk = self.root / "sdk/platforms/android-36/android.jar"
+        sdk.write_bytes(b"changed SDK")
+        resolve(error="producer tool changed: android_jar")
 
     def test_bundle_assembly_and_failure_paths(self):
         producers = []
