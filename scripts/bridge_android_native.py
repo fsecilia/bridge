@@ -292,6 +292,10 @@ def export(args):
                  "android_jar_sha256": metadata["android_jar_sha256"],
                  "system_libraries_sha256": metadata["system_libraries_sha256"],
                  "objcopy_sha256": metadata["objcopy_sha256"], "objcopy_version": metadata["objcopy_version"]}
+        for name in ("compiler", "build_tool"):
+            path = getattr(args, name)
+            if path is not None:
+                tools[name] = str(path.absolute())
         description = work / "tools.json"
         description.write_text(json.dumps(tools, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         # Only report success after both replacements. A mixed pair fails at tool resolution.
@@ -304,6 +308,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("output", "objcopy", "manifest", "dex", "android-jar", "java-root", "resource-root", "system-libraries"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--compiler", type=Path)
+    parser.add_argument("--build-tool", type=Path)
     parser.add_argument("--abi", choices=MACHINES, required=True)
     parser.add_argument("--compile-api", type=int, required=True)
     parser.add_argument("--java", type=Path, action="append", default=[])

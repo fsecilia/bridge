@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -512,6 +513,120 @@ class NativeProducerTest(PackagingFixture):
         mutate(lambda files: files.update({"test/dex/classes.dex": b"unexpected"}))
         assemble([producers[0], changed], error="undeclared ZIP entries")
         self.assertEqual(output.read_bytes(), good)
+
+
+    def test_coordinated_distribution(self):
+        # Real producer ZIPs, objcopy, and JDK signatures. The producer delegation uses an explicit CMake command
+        # double; AAPT2 and bundletool use the same controlled archive specimens as the assembly test.
+        source = self.root / "source tree"
+        source.mkdir()
+        fixtures = self.root / "exports"
+        fixtures.mkdir()
+        producers = []
+        for abi in ("arm64-v8a", "x86_64"):
+            self.build_libraries(abi)
+            self.configure_producer(abi, f"-DCMAKE_CXX_COMPILER={self.clang}")
+            self.build_producer()
+            folder = fixtures / abi
+            folder.mkdir()
+            shutil.copyfile(self.output, folder / "android-native-inputs.zip")
+            shutil.copyfile(self.output.with_name(self.output.name + ".tools.json"),
+                            folder / "android-native-inputs.zip.tools.json")
+            producers.extend(("--producer", abi, abi, str(source / "build" / abi)))
+        fake_cmake = self.root / "cmake-fixture"
+        fake_cmake.write_text(f"#!{sys.executable}\n" + r"""import os, pathlib, shutil, sys
+assert 'BRIDGE_ANDROID_SIGNING_PASSWORD' not in os.environ
+args = sys.argv[1:]
+if args == ['--version']:
+    print('CMake coordinator fixture')
+    sys.exit(0)
+abi = args[args.index('--preset') + 1]
+tree = pathlib.Path.cwd() / 'build' / abi
+if args[0] == '--preset':
+    if os.getenv('FIXTURE_COORDINATOR_FAILURE') == 'configure':
+        sys.exit(31)
+    tree.mkdir(parents=True, exist_ok=True)
+    (tree / 'CMakeCache.txt').write_text('CMAKE_HOME_DIRECTORY:INTERNAL=' + str(pathlib.Path.cwd()) +
+                                       '\nCMAKE_BUILD_TYPE:STRING=RelWithDebInfo\n')
+else:
+    assert args == ['--build', '--preset', abi, '--target', 'game_native']
+    if os.getenv('FIXTURE_COORDINATOR_FAILURE') == 'build':
+        sys.exit(32)
+    for path in (pathlib.Path(os.environ['FIXTURE_EXPORTS']) / abi).iterdir():
+        shutil.copyfile(path, tree / path.name)
+""")
+        fake_cmake.chmod(0o700)
+        host_bin = self.root / "host tools"
+        host_bin.mkdir()
+        java = shutil.which("java")
+        java_wrapper = host_bin / "java"
+        java_double = self.root / "java-bundle"
+        shutil.copyfile(HERE / "bundle_tool_double.py", java_double)
+        java_double.chmod(0o700)
+        java_wrapper.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                                f"tool = {str(java_double)!r} if sys.argv[1] == '-jar' else {java!r}\n"
+                                "os.execv(tool, [tool, *sys.argv[1:]])\n")
+        java_wrapper.chmod(0o700)
+        aapt2 = self.root / "aapt2-bundle"
+        shutil.copyfile(HERE / "bundle_tool_double.py", aapt2)
+        aapt2.chmod(0o700)
+        jar = self.root / "bundletool-fixture.jar"
+        jar.write_text("not a real bundletool JAR")
+        password = "disposable-distribution-fixture"
+        credentials = self.root / "upload identity"
+        self.run_command(sys.executable, BRIDGE / "scripts/bridge_android_upload_key.py", "provision", credentials,
+                         "--application-id", "com.example.game", BRIDGE_ANDROID_SIGNING_PASSWORD=password)
+        pin = self.root / "pin.sha256"
+        certificate = ssl.PEM_cert_to_DER_cert((credentials / "upload-certificate.pem").read_text())
+        pin.write_text(hashlib.sha256(certificate).hexdigest())
+        output = self.root / "publication"
+        artifact = output / "game.aab"
+        completion = output / "manifest.json"
+        args = ["--source", str(source), "--staging", str(self.root / "staging"), "--cmake", str(fake_cmake),
+                "--producer-target", "game_native", *producers, "--application-id", "com.example.game",
+                "--version-name", "1.0", "--version-code", "7", "--min-api", "24", "--target-api", "35",
+                "--compile-api", "36", "--expected-fingerprint-file", str(pin), "--asset", "asset.txt",
+                str(self.assets / "asset.txt"), "--library", "libmain.so", "--library", "libSDL3.so",
+                "--library", "libextra.so", "--activity", "org.libsdl.app.SDLActivity", "--gles", "0x00030000"]
+        environment = {"PATH": f"{host_bin}{os.pathsep}{self.env['PATH']}", "FIXTURE_EXPORTS": str(fixtures),
+                       "BRIDGE_ANDROID_BUNDLE_AAPT2": str(aapt2), "BRIDGE_ANDROID_BUNDLETOOL_JAR": str(jar),
+                       "BRIDGE_ANDROID_SIGNING_DIRECTORY": str(credentials), "BRIDGE_ANDROID_SIGNING_PASSWORD": password}
+
+        def publish(error=None, **overrides):
+            result = self.run_command(CMAKE, f"-DOUTPUT_DIRECTORY={output}", "-DARTIFACT_FILENAME=game.aab",
+                                      f"-DPython3_EXECUTABLE={sys.executable}", f"-DARGS={';'.join(args)}", "-P",
+                                      BRIDGE / "scripts/bridge_android_distribution.cmake", error=error,
+                                      **dict(environment, **overrides))
+            self.assertNotIn(password, result)
+            if error:
+                self.assertFalse(completion.exists())
+                self.assertFalse(artifact.exists())
+            return result
+
+        publish()
+        report = json.loads(completion.read_text())
+        self.assertEqual(report["artifacts"][0]["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
+        self.assertEqual(report["signing"]["certificate_sha256"].lower().replace(":", ""), pin.read_text())
+        self.assertEqual(report["android"]["version_code"], 7)
+        self.assertEqual(report["validation"]["device_installation"], "not_run")
+        self.assertEqual(set(report["tools"]["native_builds"]), {"arm64-v8a", "x86_64"})
+        self.assertNotIn(password, completion.read_text())
+        good = artifact.read_bytes(), completion.read_bytes()
+        for overrides, error in (({"FIXTURE_COORDINATOR_FAILURE": "configure"}, "exit status 31"),
+                                 ({"FIXTURE_COORDINATOR_FAILURE": "build"}, "exit status 32"),
+                                 ({"FIXTURE_BUNDLE_FAILURE": "no-proto"}, "did not produce protobuf"),
+                                 ({"BRIDGE_ANDROID_SIGNING_PASSWORD": "wrong-password"}, "operation failed"),
+                                 ({"FIXTURE_BUNDLE_FAILURE": "signed-validate"}, "exit status 17")):
+            with self.subTest(overrides=overrides):
+                artifact.write_bytes(good[0])
+                completion.write_bytes(good[1])
+                publish(error=error, **overrides)
+        # Common inputs may agree across both ABIs yet be wrong for the shipping product.
+        (self.assets / "asset.txt").write_text("changed authored asset")
+        publish(error="production asset differs")
+        (self.assets / "asset.txt").write_text("asset")
+        publish()
+        self.assertTrue(completion.is_file())
 
 
 if __name__ == "__main__":

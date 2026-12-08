@@ -597,7 +597,8 @@ function(bridge_add_android_native_producer)
     add_custom_target("${ARG_TARGET}"
         COMMAND "${CMAKE_COMMAND}" "-DINPUTS=${_inputs}" -DOPERATION=native-producer
             "-DOUTPUT=${_output}" "-DPYTHON=${Python3_EXECUTABLE}" "-DOBJCOPY=${CMAKE_OBJCOPY}"
-            "-DSYSTEM_LIBRARIES=${_system_libraries}"
+            "-DSYSTEM_LIBRARIES=${_system_libraries}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
+            "-DBUILD_TOOL=${CMAKE_MAKE_PROGRAM}"
             -P "${_package_script}"
         DEPENDS ${_dependencies} "${_inputs}" "${_package_script}" "${_native_script}" "${CMAKE_OBJCOPY}" "${_system_libraries}"
         BYPRODUCTS "${_output}" "${_output}.tools.json"

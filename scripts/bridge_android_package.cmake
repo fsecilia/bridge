@@ -157,6 +157,12 @@ function(_export_native_inputs)
     if(NOT asset_directory STREQUAL "")
         list(APPEND _args --assets "${asset_directory}")
     endif()
+    if(COMPILER)
+        list(APPEND _args --compiler "${COMPILER}")
+    endif()
+    if(BUILD_TOOL)
+        list(APPEND _args --build-tool "${BUILD_TOOL}")
+    endif()
     _run("${PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/bridge_android_native.py"
         --output "${OUTPUT}" --objcopy "${OBJCOPY}" --system-libraries "${SYSTEM_LIBRARIES}" --abi "${abi}" --manifest "${manifest}"
         --dex "${package_dir}/dex/classes.dex" --compile-api "${compile_api}" --android-jar "${android_jar}"

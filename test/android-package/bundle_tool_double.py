@@ -68,6 +68,10 @@ elif mode in ("java-bundle", "java"):
     elif command == "validate":
         if failure == "validate":
             sys.exit(17)
+        if failure == "signed-validate":
+            with zipfile.ZipFile(option("--bundle")) as bundle:
+                if "META-INF/UPLOAD.RSA" in bundle.namelist():
+                    sys.exit(17)
     elif command == "dump":
         with zipfile.ZipFile(option("--bundle")) as bundle:
             if args[3] == "config":
