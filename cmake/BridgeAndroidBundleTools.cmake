@@ -3,11 +3,11 @@
 
 include_guard(GLOBAL)
 
-set(BRIDGE_ANDROID_BUNDLE_AAPT2 "" CACHE FILEPATH "Extracted host Maven AAPT2 executable used for app bundles")
-set(BRIDGE_ANDROID_BUNDLETOOL_JAR "" CACHE FILEPATH "Standalone bundletool JAR used for app bundles")
+set(BRIDGE_ANDROID_BUNDLE_AAPT2 "" CACHE FILEPATH "Override for BRIDGE_ANDROID_BUNDLE_AAPT2 environment path")
+set(BRIDGE_ANDROID_BUNDLETOOL_JAR "" CACHE FILEPATH "Override for BRIDGE_ANDROID_BUNDLETOOL_JAR environment path")
 
-# Select only the configured versions, never the newest installed tool. Validate on invocation so unrelated platform
-# targets need neither the tools nor configured Android producers.
+# Select explicit cache overrides or resolve the environment at invocation. Never cache environment defaults or
+# select the newest installed tool. Unrelated platform targets need neither the tools nor configured Android producers.
 function(bridge_add_android_bundle_tools_check)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "TARGET;COMPILE_API" "PRODUCER_TOOLS")
     list(LENGTH ARG_PRODUCER_TOOLS _count)

@@ -391,12 +391,32 @@ class NativeProducerTest(PackagingFixture):
         host_bin.mkdir()
         shutil.copyfile(self.root / "java-bundle", host_bin / "java")
         (host_bin / "java").chmod(0o700)
-        result = self.run_command(CMAKE, f"-DAAPT2={self.root / 'aapt2-bundle'}", f"-DBUNDLETOOL={jar}",
-                                  "-DCOMPILE_API=36", f"-DPRODUCER_TOOLS={';'.join(map(str, descriptions))}",
-                                  f"-DPython3_EXECUTABLE={sys.executable}", "-P",
-                                  BRIDGE / "scripts/bridge_android_bundle_tools.cmake",
-                                  PATH=f"{host_bin}{os.pathsep}{self.env['PATH']}")
-        self.assertIn('"version": "1.18.3"', result)
+        cmake_command = [CMAKE, "-DCOMPILE_API=36", f"-DPRODUCER_TOOLS={';'.join(map(str, descriptions))}",
+                         f"-DPython3_EXECUTABLE={sys.executable}"]
+        script = BRIDGE / "scripts/bridge_android_bundle_tools.cmake"
+        aapt2_path = str(self.root / "aapt2-bundle")
+        env_paths = {"BRIDGE_ANDROID_BUNDLE_AAPT2": aapt2_path, "BRIDGE_ANDROID_BUNDLETOOL_JAR": str(jar)}
+        def cmake_resolve(*overrides, error=None, **env):
+            return self.run_command(*cmake_command, *overrides, "-P", script, error=error,
+                                    **dict(env_paths, PATH=f"{host_bin}{os.pathsep}{self.env['PATH']}", **env))
+
+        def cmake_report(*overrides, **env):
+            result = cmake_resolve(*overrides, **env)
+            # FindPython3 prints a status line before the JSON report.
+            return json.loads(result[result.index("{\n"):])
+
+        expected = dict(report, java=dict(report["java"], path=str(host_bin / "java")))
+        for overrides in ((), ("-DAAPT2=", "-DBUNDLETOOL="),
+                          (f"-DAAPT2={aapt2_path}", f"-DBUNDLETOOL={jar}")):
+            self.assertEqual(cmake_report(*overrides), expected)
+        self.assertEqual(cmake_report(f"-DAAPT2={aapt2_path}",
+                                      BRIDGE_ANDROID_BUNDLE_AAPT2="invalid"), expected)
+        self.assertEqual(cmake_report(f"-DBUNDLETOOL={jar}",
+                                      BRIDGE_ANDROID_BUNDLETOOL_JAR="invalid"), expected)
+        cmake_resolve("-DAAPT2=invalid", error="an explicit absolute path is required")
+        cmake_resolve("-DBUNDLETOOL=invalid", error="an explicit absolute path is required")
+        for variable in env_paths:
+            cmake_resolve(error=variable, **{variable: ""})
         aapt2 = self.root / "aapt2-bundle"
         aapt2.chmod(0o600)
         resolve(error="not executable")
