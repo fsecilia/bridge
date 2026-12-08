@@ -477,6 +477,9 @@ if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
     add_test(NAME bridge.distribution.publication
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/distribution/test_publish.py")
     set_tests_properties(bridge.distribution.publication PROPERTIES LABELS "distribution;packaging;integration")
+    add_test(NAME bridge.distribution.inputs
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/distribution/test_inputs.py")
+    set_tests_properties(bridge.distribution.inputs PROPERTIES LABELS "distribution;packaging;integration")
 elseif(CMAKE_HOST_UNIX)
     message(WARNING "Bridge publication tests unavailable: host Python 3 was not found")
 endif()
