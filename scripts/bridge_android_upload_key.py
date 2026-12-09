@@ -90,13 +90,19 @@ def run_tool(command, password):
         raise ValueError(f"{Path(command[0]).name} failed with exit status {result.returncode}")
 
 
-def inspect_identity(directory, password, expected_fingerprint=None):
+def validate_identity_files(directory):
+    """Check identity file types and permissions without reading the password."""
     require_private(directory, directory=True)
     keystore = directory / KEYSTORE_NAME
     certificate = directory / CERTIFICATE_NAME
     require_private(keystore)
     if not stat.S_ISREG(certificate.lstat().st_mode):
         raise ValueError(f"{certificate}: expected a regular public certificate file (not a symlink)")
+    return keystore, certificate
+
+
+def inspect_identity(directory, password, expected_fingerprint=None):
+    keystore, certificate = validate_identity_files(directory)
     command = [find_tool("java"), str(Path(__file__).with_name("BridgeAndroidUploadIdentity.java")),
                str(keystore), ALIAS, str(certificate)]
     if expected_fingerprint is not None:
@@ -158,6 +164,7 @@ def main(argv=None):
             provision(directory, args.application_id, read_password(allow_prompt=True, confirm=True))
         else:
             expected = read_expected_fingerprint(args.expected_fingerprint_file) if args.expected_fingerprint_file else None
+            validate_identity_files(directory)
             inspect_identity(directory, read_password(allow_prompt=True), expected)
         return 0
     except (OSError, ValueError, EOFError, KeyboardInterrupt) as error:

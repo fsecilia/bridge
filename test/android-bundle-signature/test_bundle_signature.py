@@ -4,7 +4,9 @@
 
 """Real JDK signing tests on AAB-shaped ZIP specimens, not valid Android bundles."""
 
+from contextlib import redirect_stderr
 import hashlib
+import io
 import os
 from pathlib import Path
 import ssl
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import warnings
 import zipfile
 
@@ -28,6 +31,105 @@ PAYLOAD = {
     "base/lib/x86_64/libmain.so": b"other native specimen",
     "BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/libmain.so.dbg": b"symbols specimen",
 }
+
+
+class CredentialPreflightTest(unittest.TestCase):
+    """Exercise both command entry points with real paths and a controlled password reader."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        import bridge_android_upload_key as upload_key
+        import bridge_android_sign_bundle as sign_bundle
+        self.upload_key = upload_key
+        self.sign_bundle = sign_bundle
+        self.addCleanup(os.umask, os.umask(0o077))
+
+    def prepare(self, root):
+        identity = root / "identity"
+        identity.mkdir(mode=0o700)
+        (identity / "upload.p12").write_bytes(b"keystore specimen; must not reach JDK")
+        (identity / "upload-certificate.pem").write_bytes(b"certificate specimen; must not reach JDK")
+        pin = root / "pin.sha256"
+        pin.write_text("ab" * 32 + "\n")
+        bundle = root / "unsigned.aab"
+        bundle.write_bytes(b"bundle specimen; must not reach signing")
+        output = root / "signed.aab"
+        output.write_bytes(b"previous output")
+        return identity, pin, bundle, output
+
+    def invoke(self, command, identity, pin, bundle, output, password_reader):
+        module = self.upload_key if command == "inspect" else self.sign_bundle
+        args = (["inspect", str(identity)] if command == "inspect" else
+                ["sign", "--bundle", str(bundle), "--output", str(output)])
+        args.extend(("--expected-fingerprint-file", str(pin)))
+        diagnostics = io.StringIO()
+        with patch.dict(os.environ, {DIRECTORY_ENV: str(identity)}), \
+                patch.object(module, "read_password", side_effect=password_reader) as reader, \
+                patch.object(self.upload_key, "run_tool", side_effect=AssertionError("JDK must not run")), \
+                redirect_stderr(diagnostics):
+            result = module.main(args)
+        self.assertEqual(result, 1, diagnostics.getvalue())
+        self.assertEqual(output.read_bytes(), b"previous output")
+        return diagnostics.getvalue(), reader.call_count
+
+    def test_invalid_identity_is_rejected_before_password(self):
+        for command in ("inspect", "sign"):
+            for target, defect, message in (
+                ("identity", "missing", "No such file or directory"),
+                ("upload.p12", "missing", "No such file or directory"),
+                ("upload-certificate.pem", "missing", "No such file or directory"),
+                ("identity", "permissions", "use chmod 700"),
+                ("upload.p12", "permissions", "use chmod 600"),
+                ("identity", "symlink", "expected a private directory"),
+                ("upload.p12", "symlink", "expected a private regular file"),
+                ("upload-certificate.pem", "symlink", "expected a regular public certificate file"),
+                ("identity", "wrong-type", "expected a private directory"),
+                ("upload.p12", "wrong-type", "expected a private regular file"),
+                ("upload-certificate.pem", "wrong-type", "expected a regular public certificate file"),
+            ):
+                with self.subTest(command=command, target=target, defect=defect), tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    identity, pin, bundle, output = self.prepare(root)
+                    path = identity if target == "identity" else identity / target
+                    if defect == "permissions":
+                        path.chmod(0o755 if path == identity else 0o644)
+                    else:
+                        moved = root / "moved"
+                        path.rename(moved)
+                        if defect == "symlink":
+                            path.symlink_to(moved)
+                        elif defect == "wrong-type":
+                            if path == identity:
+                                path.touch()
+                            else:
+                                path.mkdir()
+                    diagnostics, calls = self.invoke(command, identity, pin, bundle, output,
+                                                     AssertionError("password must not be requested"))
+                    self.assertIn(str(path), diagnostics)
+                    self.assertIn(message, diagnostics)
+                    self.assertEqual(calls, 0)
+
+    def test_identity_is_rechecked_after_password(self):
+        for command in ("inspect", "sign"):
+            for target in ("identity", "upload.p12", "upload-certificate.pem"):
+                with self.subTest(command=command, target=target), tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    identity, pin, bundle, output = self.prepare(root)
+                    path = identity if target == "identity" else identity / target
+
+                    def read_password(**kwargs):
+                        if target == "upload-certificate.pem":
+                            path.unlink()
+                        else:
+                            path.chmod(0o755 if path == identity else 0o644)
+                        return PASSWORD
+
+                    diagnostics, calls = self.invoke(command, identity, pin, bundle, output, read_password)
+                    self.assertIn(str(path), diagnostics)
+                    self.assertIn("No such file or directory" if target == "upload-certificate.pem" else
+                                  "group or other access is not permitted", diagnostics)
+                    self.assertEqual(calls, 1)
 
 
 class BundleSignatureTest(unittest.TestCase):

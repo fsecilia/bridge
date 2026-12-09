@@ -21,7 +21,7 @@ import zipfile
 from bridge_android_bundle import entries, require
 from bridge_android_upload_key import (
     ALIAS, KEYSTORE_NAME, PASSWORD_ENV, TOOL_PASSWORD_ENV, find_tool, inspect_identity,
-    read_expected_fingerprint, read_password, resolve_directory, run_tool,
+    read_expected_fingerprint, read_password, resolve_directory, run_tool, validate_identity_files,
 )
 
 SIGNATURE_FILES = {"META-INF/MANIFEST.MF", "META-INF/UPLOAD.SF", "META-INF/UPLOAD.RSA"}
@@ -66,6 +66,7 @@ def sign(source, output, expected):
             "signed output must differ from the unsigned input")
     directory = resolve_directory(None)
     require(not output.is_relative_to(directory.resolve()), "signed output must be outside the credential directory")
+    validate_identity_files(directory)
     password = read_password(allow_prompt=True)
     inspect_identity(directory, password, expected)
     output.parent.mkdir(parents=True, exist_ok=True)
