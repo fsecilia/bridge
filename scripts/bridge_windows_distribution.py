@@ -15,7 +15,7 @@ import sys
 import tempfile
 import zipfile
 
-from bridge_windows_sign import AzureSigner, SigningError, Verifier, has_signature, require, run_capture, tool
+from bridge_windows_sign import AzureSigner, SigningError, Verifier, credential_free_environment, has_signature, require, run_capture, tool
 
 
 def digest(path):
@@ -96,14 +96,14 @@ def package(args):
         nsis_hook()
     verifier = Verifier()
     signer = AzureSigner(verifier)
-    signer.access_token()
+    signer.preflight()
     args.staging.mkdir(parents=True, exist_ok=True)
     (args.staging / 'signed-uninstaller.exe').unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='candidate-', dir=args.staging) as temporary:
         work = Path(temporary)
         stage = work / 'payload'
         subprocess.run([args.cmake, '--install', str(args.build), '--config', args.config,
-                        '--component', args.component, '--prefix', str(stage)], check=True)
+                        '--component', args.component, '--prefix', str(stage)], env=credential_free_environment(), check=True)
         original = inventory(stage)
         pe_names = {name for name in original if Path(name).suffix.lower() in ('.exe', '.dll')}
         required = set(args.owned)
@@ -136,8 +136,10 @@ def package(args):
                        '-D', f'BRIDGE_WINDOWS_SIGNED_STAGE={stage}',
                        '-D', f'BRIDGE_WINDOWS_PACKAGING_PYTHON={sys.executable}',
                        '-D', f'CPACK_PRE_BUILD_SCRIPTS={Path(__file__).resolve().with_name("bridge_windows_stage_check.cmake")}']
-            env = dict(os.environ)
+            env = credential_free_environment()
             if format_name == 'NSIS64':
+                # Only this packager needs credentials for its uninstaller signing child.
+                env.update(signer.credentials)
                 command += ['-D', 'CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS=' + nsis_hook()]
                 env['BRIDGE_WINDOWS_UNINSTALLER_EVIDENCE'] = str(evidence)
                 env['TMPDIR'] = str(work)

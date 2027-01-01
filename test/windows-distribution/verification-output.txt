@@ -1,0 +1,52 @@
+PE checksum   : 00037AB8
+
+Signature Index: 0  (Primary Signature)
+
+Message digest algorithm  : SHA256
+Current message digest    : matching-digest
+Calculated message digest : matching-digest
+
+Signer's certificate:
+        ------------------
+        Signer #0:
+                Subject: CN=Fixture Publisher
+                Issuer : CN=Fixture Issuer
+
+Message digest algorithm: SHA256
+
+Authenticated attributes:
+        Microsoft Individual Code Signing purpose
+
+Countersignatures:
+        Timestamp time: Jan  1 18:14:47 2027 GMT
+        Hash Algorithm: sha256
+
+Timestamp verified using:
+        ------------------
+        Signer #2:
+                Subject: CN=Fixture Root
+        ------------------
+        Signer #0:
+                Subject: CN=Fixture Timestamp
+
+Certificate Revocation List verified using:
+        Warning: CA certificate revocation status not checked
+Timestamp Server Signature CRL verification: ok
+Timestamp Server Signature verification: ok
+
+Signing certificate chain verified using:
+        ------------------
+        Signer #2:
+                Subject: CN=Fixture Root
+        ------------------
+        Signer #1:
+                Subject: CN=Fixture Issuer
+        ------------------
+        Signer #0:
+                Subject: CN=Fixture Publisher
+
+Signature CRL verification: ok
+Signature verification: ok
+
+Number of verified signatures: 1
+Succeeded

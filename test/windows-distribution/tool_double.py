@@ -20,16 +20,28 @@ with Path(os.environ['FIXTURE_LOG']).open('a') as log:
     log.write(f'{tool} {args!r}\n')
 
 if tool == 'az':
+    assert 'AZURE_CLIENT_SECRET' not in os.environ
+    assert os.environ['BRIDGE_WINDOWS_SIGNING_AUTH'] == 'azure-cli'
     if mode == 'no-auth':
         sys.exit(8)
     print(token)
 elif tool == 'jsign':
-    assert args[args.index('--storepass') + 1] == 'env:BRIDGE_WINDOWS_ACCESS_TOKEN'
-    assert os.environ['BRIDGE_WINDOWS_ACCESS_TOKEN'] == token
-    assert token not in args
+    if os.environ['BRIDGE_WINDOWS_SIGNING_AUTH'] == 'service-principal':
+        assert '--storepass' not in args
+        assert 'BRIDGE_WINDOWS_ACCESS_TOKEN' not in os.environ
+        assert os.environ['AZURE_TENANT_ID'] == 'fixture-tenant'
+        assert os.environ['AZURE_CLIENT_ID'] == 'fixture-client'
+        secret = os.environ['AZURE_CLIENT_SECRET']
+        assert secret == 'fixture-client-secret'
+    else:
+        assert args[args.index('--storepass') + 1] == 'env:BRIDGE_WINDOWS_ACCESS_TOKEN'
+        assert os.environ['BRIDGE_WINDOWS_ACCESS_TOKEN'] == token
+        assert 'AZURE_CLIENT_SECRET' not in os.environ
+        secret = token
+    assert all(secret not in arg for arg in args)
     assert args[args.index('--tsmode') + 1] == 'RFC3161'
     if mode == 'sign-fail':
-        print(f'simulated failure with {token}')
+        print(f'simulated failure with {secret}')
         sys.exit(9)
     path = Path(args[-1])
     data = bytearray(path.read_bytes())
@@ -44,15 +56,15 @@ elif tool == 'jsign':
     path.write_bytes(data)
 elif tool == 'osslsigncode':
     assert 'BRIDGE_WINDOWS_ACCESS_TOKEN' not in os.environ
+    assert 'AZURE_CLIENT_SECRET' not in os.environ
     if mode == 'verify-fail':
         sys.exit(10)
-    print('Message digest algorithm  : SHA256')
-    print("Signer's certificate:")
-    print('   Signer #0:')
-    print('       Subject: ' + ('CN=Wrong Publisher' if mode == 'wrong-publisher' else 'CN=Fixture Publisher'))
-    if mode != 'no-timestamp':
-        print('Timestamp Server Signature verification: ok')
-    print('Signature verification: ok')
+    output = Path(os.environ['FIXTURE_VERIFICATION_OUTPUT']).read_text()
+    if mode == 'wrong-publisher':
+        output = output.replace('CN=Fixture Publisher', 'CN=Wrong Publisher', 1)
+    if mode == 'no-timestamp':
+        output = output.replace('Timestamp Server Signature verification: ok', '')
+    print(output, end='')
 elif tool == 'makensis':
     if any(arg.upper() in ('-VERSION', '/VERSION') for arg in args):
         print('v3.11')

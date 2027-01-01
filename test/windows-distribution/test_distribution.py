@@ -36,16 +36,27 @@ def unsigned_pe():
 
 class SignerOutputTest(unittest.TestCase):
     def test_verification_requires_all_evidence(self):
-        output = ("Message digest algorithm  : SHA256\nSigner's certificate:\n"
-                  "  Signer #0:\n    Subject: CN=Fixture Publisher\n"
-                  "Timestamp Server Signature verification: ok\nSignature verification: ok\n")
+        output = (HERE / 'verification-output.txt').read_text()
         self.assertEqual(verification_subject(output), 'CN=Fixture Publisher')
-        for line in output.splitlines():
-            if line in ("Signer's certificate:",):
-                continue
-            with self.subTest(line=line):
+        for old, new in (
+            ('Signature Index: 0  (Primary Signature)', 'Signature Index: 1'),
+            ('Signature Index: 0  (Primary Signature)', 'Signature Index: 0  (Primary Signature)\nSignature Index: 1'),
+            ('Message digest algorithm  : SHA256', 'Message digest algorithm  : SHA1'),
+            ('Message digest algorithm: SHA256', 'Message digest algorithm: SHA1'),
+            ("Signer's certificate:", ''),
+            ('Signer #0:', 'Signer #1:'),
+            ('Subject: CN=Fixture Publisher', ''),
+            ('Issuer : CN=Fixture Issuer', 'Signer #1:\n                Subject: CN=Another Publisher'),
+            ('Timestamp Server Signature verification: ok', ''),
+            ('Timestamp Server Signature verification: ok', 'Timestamp Server Signature verification: failed'),
+            ('Signature verification: ok', 'Signature verification: failed'),
+            ('Number of verified signatures: 1', ''),
+            ('Number of verified signatures: 1', 'Number of verified signatures: 2'),
+            ('Succeeded', 'Failed'),
+        ):
+            with self.subTest(old=old, new=new):
                 with self.assertRaises(SigningError):
-                    verification_subject(output.replace(line + '\n', ''))
+                    verification_subject(output.replace(old, new, 1))
 
     def test_malformed_security_directory_is_not_unsigned(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -82,10 +93,14 @@ class PackagingTest(unittest.TestCase):
         self.ca.write_text('disposable trust fixture', encoding='utf-8')
         self.log = root / 'tool-calls'
         self.env = dict(os.environ, PATH=str(self.tools) + os.pathsep + os.environ['PATH'],
-                        FIXTURE_LOG=str(self.log), FIXTURE_PE=str(self.binary), BRIDGE_WINDOWS_SIGNING_ENDPOINT='https://eus.codesigning.azure.net',
+                        FIXTURE_LOG=str(self.log), FIXTURE_PE=str(self.binary),
+                        FIXTURE_VERIFICATION_OUTPUT=str(HERE / 'verification-output.txt'),
+                        BRIDGE_WINDOWS_SIGNING_AUTH='azure-cli', BRIDGE_WINDOWS_SIGNING_ENDPOINT='https://eus.codesigning.azure.net',
                         BRIDGE_WINDOWS_SIGNING_ACCOUNT='fixture', BRIDGE_WINDOWS_SIGNING_PROFILE='public',
                         BRIDGE_WINDOWS_SIGNING_SUBJECT='CN=Fixture Publisher',
                         BRIDGE_WINDOWS_SIGNING_CA_FILE=str(self.ca), BRIDGE_WINDOWS_TIMESTAMP_CA_FILE=str(self.ca))
+        for name in ('AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'BRIDGE_WINDOWS_ACCESS_TOKEN'):
+            self.env.pop(name, None)
         self.run_command([CMAKE, '-S', str(HERE / 'fixture'), '-B', str(self.build), '-G', 'Ninja',
                           '-DCMAKE_BUILD_TYPE=Release', f'-DPython3_EXECUTABLE={sys.executable}',
                           f'-DBRIDGE_SOURCE_DIR={BRIDGE}', f'-DFIXTURE_INPUT={self.inputs}', '-DFIXTURE_FORMATS=ZIP'])
@@ -104,7 +119,8 @@ class PackagingTest(unittest.TestCase):
         return self.run_command([CMAKE, '--build', str(self.build), '--target', 'distribution'], **kwargs)
 
     def test_real_zip_and_manifest(self):
-        self.distribute()
+        output = self.distribute()
+        self.assertIn('Warning: CA certificate revocation status not checked', output)
         archive = self.output / 'fixture-windows.zip'
         manifest = json.loads((self.output / 'manifest.json').read_text())
         self.assertEqual(manifest['artifacts'][0]['sha256'], hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -167,6 +183,37 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('NSIS did not run the required verified uninstaller signing hook', output)
         self.assertFalse((self.output / 'manifest.json').exists())
         self.assertFalse((self.output / 'fixture-windows.exe').exists())
+
+    def test_service_principal_zip_and_nsis(self):
+        self.run_command([CMAKE, '-S', str(HERE / 'fixture'), '-B', str(self.build),
+                          '-DFIXTURE_FORMATS=ZIP;NSIS64'])
+        env = dict(self.env, BRIDGE_WINDOWS_SIGNING_AUTH='service-principal',
+                   AZURE_TENANT_ID='fixture-tenant', AZURE_CLIENT_ID='fixture-client',
+                   AZURE_CLIENT_SECRET='fixture-client-secret')
+        self.distribute(env=env)
+        self.assertTrue(has_signature(self.output / 'fixture-windows.exe'))
+        self.assertTrue(has_signature(self.build / 'staging' / 'signed-uninstaller.exe'))
+        records = self.log.read_text()
+        self.assertNotIn('az ', records)
+        self.assertNotIn('--storepass', records)
+        self.assertNotIn(env['AZURE_CLIENT_SECRET'], records)
+        self.assertNotIn(env['AZURE_CLIENT_SECRET'], (self.build / 'build.ninja').read_text())
+        output = self.distribute(env=env, mode='sign-fail', succeeds=False)
+        self.assertIn('simulated failure with [redacted]', output)
+        self.assertNotIn(env['AZURE_CLIENT_SECRET'], output)
+        self.assertFalse((self.output / 'manifest.json').exists())
+        for name in ('AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET'):
+            with self.subTest(name=name):
+                incomplete = dict(env)
+                del incomplete[name]
+                output = self.distribute(env=incomplete, succeeds=False)
+                self.assertIn(f'{name} is required', output)
+        self.assertNotIn('az ', self.log.read_text())
+
+    def test_invalid_auth_selection(self):
+        output = self.distribute(env=dict(self.env, BRIDGE_WINDOWS_SIGNING_AUTH='unknown'), succeeds=False)
+        self.assertIn('BRIDGE_WINDOWS_SIGNING_AUTH must be azure-cli or service-principal', output)
+        self.assertFalse(self.log.exists())
 
     def test_missing_configuration_fails_at_invocation(self):
         env = dict(self.env)
