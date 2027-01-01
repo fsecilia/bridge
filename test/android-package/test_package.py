@@ -577,7 +577,9 @@ else:
         self.run_command(sys.executable, BRIDGE / "scripts/bridge_android_upload_key.py", "provision", credentials,
                          "--application-id", "com.example.game", BRIDGE_ANDROID_SIGNING_PASSWORD=password)
         pin = self.root / "pin.sha256"
-        certificate = ssl.PEM_cert_to_DER_cert((credentials / "upload-certificate.pem").read_text())
+        public_certificate = source / "certificate.pem"
+        (credentials / "certificate.pem").rename(public_certificate)
+        certificate = ssl.PEM_cert_to_DER_cert(public_certificate.read_text())
         pin.write_text(hashlib.sha256(certificate).hexdigest())
         output = self.root / "publication"
         artifact = output / "game.aab"
@@ -585,7 +587,8 @@ else:
         args = ["--source", str(source), "--staging", str(self.root / "staging"), "--cmake", str(fake_cmake),
                 "--producer-target", "game_native", *producers, "--application-id", "com.example.game",
                 "--version-name", "1.0", "--version-code", "7", "--min-api", "24", "--target-api", "35",
-                "--compile-api", "36", "--expected-fingerprint-file", str(pin), "--asset", "asset.txt",
+                "--compile-api", "36", "--expected-fingerprint-file", str(pin), "--certificate-file", str(public_certificate),
+                "--asset", "asset.txt",
                 str(self.assets / "asset.txt"), "--library", "libmain.so", "--library", "libSDL3.so",
                 "--library", "libextra.so", "--activity", "org.libsdl.app.SDLActivity", "--gles", "0x00030000"]
         environment = {"PATH": f"{host_bin}{os.pathsep}{self.env['PATH']}", "FIXTURE_EXPORTS": str(fixtures),

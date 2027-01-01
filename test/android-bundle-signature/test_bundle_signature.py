@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import shutil
 import ssl
 import subprocess
 import sys
@@ -48,8 +49,8 @@ class CredentialPreflightTest(unittest.TestCase):
     def prepare(self, root):
         identity = root / "identity"
         identity.mkdir(mode=0o700)
-        (identity / "upload.p12").write_bytes(b"keystore specimen; must not reach JDK")
-        (identity / "upload-certificate.pem").write_bytes(b"certificate specimen; must not reach JDK")
+        (identity / "keystore.p12").write_bytes(b"keystore specimen; must not reach JDK")
+        (identity / "certificate.pem").write_bytes(b"certificate specimen; must not reach JDK")
         pin = root / "pin.sha256"
         pin.write_text("ab" * 32 + "\n")
         bundle = root / "unsigned.aab"
@@ -58,11 +59,11 @@ class CredentialPreflightTest(unittest.TestCase):
         output.write_bytes(b"previous output")
         return identity, pin, bundle, output
 
-    def invoke(self, command, identity, pin, bundle, output, password_reader):
+    def invoke(self, command, identity, pin, bundle, output, password_reader, *extra_args):
         module = self.upload_key if command == "inspect" else self.sign_bundle
         args = (["inspect", str(identity)] if command == "inspect" else
                 ["sign", "--bundle", str(bundle), "--output", str(output)])
-        args.extend(("--expected-fingerprint-file", str(pin)))
+        args.extend(("--expected-fingerprint-file", str(pin), *extra_args))
         diagnostics = io.StringIO()
         with patch.dict(os.environ, {DIRECTORY_ENV: str(identity)}), \
                 patch.object(module, "read_password", side_effect=password_reader) as reader, \
@@ -77,16 +78,16 @@ class CredentialPreflightTest(unittest.TestCase):
         for command in ("inspect", "sign"):
             for target, defect, message in (
                 ("identity", "missing", "No such file or directory"),
-                ("upload.p12", "missing", "No such file or directory"),
-                ("upload-certificate.pem", "missing", "No such file or directory"),
+                ("keystore.p12", "missing", "No such file or directory"),
+                ("certificate.pem", "missing", "No such file or directory"),
                 ("identity", "permissions", "use chmod 700"),
-                ("upload.p12", "permissions", "use chmod 600"),
+                ("keystore.p12", "permissions", "use chmod 600"),
                 ("identity", "symlink", "expected a private directory"),
-                ("upload.p12", "symlink", "expected a private regular file"),
-                ("upload-certificate.pem", "symlink", "expected a regular public certificate file"),
+                ("keystore.p12", "symlink", "expected a private regular file"),
+                ("certificate.pem", "symlink", "expected a regular public certificate file"),
                 ("identity", "wrong-type", "expected a private directory"),
-                ("upload.p12", "wrong-type", "expected a private regular file"),
-                ("upload-certificate.pem", "wrong-type", "expected a regular public certificate file"),
+                ("keystore.p12", "wrong-type", "expected a private regular file"),
+                ("certificate.pem", "wrong-type", "expected a regular public certificate file"),
             ):
                 with self.subTest(command=command, target=target, defect=defect), tempfile.TemporaryDirectory() as temp:
                     root = Path(temp)
@@ -110,16 +111,28 @@ class CredentialPreflightTest(unittest.TestCase):
                     self.assertIn(message, diagnostics)
                     self.assertEqual(calls, 0)
 
+    def test_missing_explicit_certificate_does_not_fall_back_to_adjacent_file(self):
+        for command in ("inspect", "sign"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                identity, pin, bundle, output = self.prepare(root)
+                missing = root / "absent certificate.pem"
+                diagnostics, calls = self.invoke(command, identity, pin, bundle, output,
+                                                 AssertionError("password must not be requested"),
+                                                 "--certificate-file", str(missing))
+                self.assertIn(str(missing), diagnostics)
+                self.assertEqual(calls, 0)
+
     def test_identity_is_rechecked_after_password(self):
         for command in ("inspect", "sign"):
-            for target in ("identity", "upload.p12", "upload-certificate.pem"):
+            for target in ("identity", "keystore.p12", "certificate.pem"):
                 with self.subTest(command=command, target=target), tempfile.TemporaryDirectory() as temp:
                     root = Path(temp)
                     identity, pin, bundle, output = self.prepare(root)
                     path = identity if target == "identity" else identity / target
 
                     def read_password(**kwargs):
-                        if target == "upload-certificate.pem":
+                        if target == "certificate.pem":
                             path.unlink()
                         else:
                             path.chmod(0o755 if path == identity else 0o644)
@@ -127,7 +140,7 @@ class CredentialPreflightTest(unittest.TestCase):
 
                     diagnostics, calls = self.invoke(command, identity, pin, bundle, output, read_password)
                     self.assertIn(str(path), diagnostics)
-                    self.assertIn("No such file or directory" if target == "upload-certificate.pem" else
+                    self.assertIn("No such file or directory" if target == "certificate.pem" else
                                   "group or other access is not permitted", diagnostics)
                     self.assertEqual(calls, 1)
 
@@ -145,7 +158,7 @@ class BundleSignatureTest(unittest.TestCase):
             subprocess.run([sys.executable, str(SCRIPTS / "bridge_android_upload_key.py"),
                             "provision", str(directory), "--application-id", "com.example.fixture"],
                            env=cls.environment, capture_output=True, text=True, check=True)
-            certificate = ssl.PEM_cert_to_DER_cert((directory / "upload-certificate.pem").read_text())
+            certificate = ssl.PEM_cert_to_DER_cert((directory / "certificate.pem").read_text())
             (cls.root / (name + ".sha256")).write_text(hashlib.sha256(certificate).hexdigest())
         cls.environment[DIRECTORY_ENV] = str(cls.root / "identity")
         cls.unsigned = cls.root / "unsigned.aab"
@@ -189,6 +202,19 @@ class BundleSignatureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"Verified {len(PAYLOAD)} payload entries", result.stdout)
 
+    def test_signing_with_only_the_keystore_in_the_private_directory(self):
+        private_directory = self.root / "private key only"
+        private_directory.mkdir(mode=0o700)
+        identity = self.root / "identity"
+        shutil.copy2(identity / "keystore.p12", private_directory / "keystore.p12")
+        signed = self.root / "separate-certificate.aab"
+        result = self.run_script("sign", self.unsigned, "--output", str(signed),
+                                 "--certificate-file", str(identity / "certificate.pem"),
+                                 env=self.environment | {DIRECTORY_ENV: str(private_directory)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.run_script("verify", signed).returncode, 0)
+        self.assertEqual({path.name for path in private_directory.iterdir()}, {"keystore.p12"})
+
     def test_unsigned_wrong_pin_and_tampering(self):
         self.failure(self.run_script("verify", self.unsigned), "signature metadata")
         self.failure(self.run_script("verify", self.signed, pin="other"), "unauthorized signer")
@@ -214,7 +240,7 @@ class BundleSignatureTest(unittest.TestCase):
 
     def test_real_second_signer_and_corrupted_signature(self):
         multisigned = self.root / "multisigned.aab"
-        subprocess.run(["jarsigner", "-keystore", str(self.root / "other/upload.p12"),
+        subprocess.run(["jarsigner", "-keystore", str(self.root / "other/keystore.p12"),
                         "-storepass:env", PASSWORD_ENV, "-sigfile", "OTHER", "-signedjar",
                         str(multisigned), str(self.signed), "upload"], env=self.environment,
                        capture_output=True, text=True, check=True)

@@ -138,7 +138,8 @@ def distribute(args):
         run(*command)
         signing = [sys.executable, scripts / "bridge_android_sign_bundle.py"]
         pin = ["--expected-fingerprint-file", args.expected_fingerprint_file]
-        run(*signing, "sign", "--bundle", unsigned, "--output", signed, *pin, signing=True)
+        certificate = ["--certificate-file", args.certificate_file] if args.certificate_file is not None else []
+        run(*signing, "sign", "--bundle", unsigned, "--output", signed, *pin, *certificate, signing=True)
         run(*signing, "verify", "--bundle", signed, *pin)
         bundletool = [tools["java"]["path"], "-jar", tools["bundletool"]["path"]]
         run(*bundletool, "validate", f"--bundle={signed}")
@@ -165,6 +166,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "output", "staging", "expected-fingerprint-file"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--certificate-file", type=Path, help="public certificate to use when signing")
     for name in ("cmake", "filename", "producer-target", "application-id", "version-name"):
         parser.add_argument("--" + name, required=True)
     for name in ("version-code", "min-api", "target-api", "compile-api"):

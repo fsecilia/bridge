@@ -38,7 +38,7 @@ class UploadKeyTest(unittest.TestCase):
             result = cls.run_script("provision", str(directory), "--application-id", "com.example.fixture")
             if result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
-        cls.cert = cls.identity / "upload-certificate.pem"
+        cls.cert = cls.identity / "certificate.pem"
         cls.fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cls.cert.read_text())).hexdigest().upper()
 
     @classmethod
@@ -64,8 +64,41 @@ class UploadKeyTest(unittest.TestCase):
         self.assertLess(abs(expiry - datetime.now(timezone.utc) - timedelta(days=36525)), timedelta(days=1))
         self.assertNotIn(PASSWORD, result.stdout + result.stderr)
         self.assertEqual(self.identity.stat().st_mode & 0o777, 0o700)
-        self.assertEqual((self.identity / "upload.p12").stat().st_mode & 0o777, 0o600)
-        self.assertEqual({path.name for path in self.identity.iterdir()}, {"upload.p12", "upload-certificate.pem"})
+        self.assertEqual((self.identity / "keystore.p12").stat().st_mode & 0o777, 0o600)
+        self.assertEqual({path.name for path in self.identity.iterdir()}, {"keystore.p12", "certificate.pem"})
+
+    def test_legacy_identity_requires_filename_migration_without_key_rotation(self):
+        directory = self.copy_identity("legacy-filenames")
+        filenames = {"upload.p12": "keystore.p12", "upload-certificate.pem": "certificate.pem"}
+        expected = {name: (directory / name).read_bytes() for name in filenames.values()}
+        for legacy, current in filenames.items():
+            (directory / current).rename(directory / legacy)
+        self.expect_failure(self.run_script("inspect", str(directory)), "keystore.p12")
+        for legacy, current in filenames.items():
+            (directory / legacy).rename(directory / current)
+        pin = self.root / "migration-pin.sha256"
+        pin.write_text(self.fingerprint + "\n")
+        result = self.run_script("inspect", str(directory), "--expected-fingerprint-file", str(pin))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(expected, {name: (directory / name).read_bytes() for name in filenames.values()})
+
+    def test_inspection_uses_explicit_public_certificate_outside_private_identity(self):
+        directory = self.copy_identity("separate-certificate")
+        public = self.root / "committed certificate.pem"
+        (directory / "certificate.pem").rename(public)
+        pin = self.root / "separate-certificate.sha256"
+        pin.write_text(self.fingerprint + "\n")
+        self.assertEqual({path.name for path in directory.iterdir()}, {"keystore.p12"})
+        result = self.run_script("inspect", str(directory), "--certificate-file", str(public),
+                                 "--expected-fingerprint-file", str(pin))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(self.fingerprint, result.stdout)
+        self.expect_failure(self.run_script("inspect", str(directory), "--certificate-file", str(self.other / self.cert.name)),
+                            "exported certificate does not match")
+        # An invalid explicit selection must fail even if the adjacent certificate is valid.
+        shutil.copy2(public, directory / "certificate.pem")
+        self.expect_failure(self.run_script("inspect", str(directory), "--certificate-file", str(self.root / "missing.pem")),
+                            "missing.pem")
 
     def test_provision_refuses_existing_identity_without_modifying_it(self):
         before = {path.name: path.read_bytes() for path in self.identity.iterdir()}
@@ -99,7 +132,7 @@ class UploadKeyTest(unittest.TestCase):
 
     def test_wrong_alias(self):
         directory = self.copy_identity("wrong-alias")
-        result = subprocess.run(["keytool", "-changealias", "-keystore", str(directory / "upload.p12"),
+        result = subprocess.run(["keytool", "-changealias", "-keystore", str(directory / "keystore.p12"),
                                  "-storetype", "PKCS12", "-alias", "upload", "-destalias", "unrelated",
                                  "-storepass:env", PASSWORD_ENV], env=self.environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -109,11 +142,11 @@ class UploadKeyTest(unittest.TestCase):
         directory = self.root / "certificate-only"
         directory.mkdir(mode=0o700)
         shutil.copy2(self.cert, directory / self.cert.name)
-        result = subprocess.run(["keytool", "-importcert", "-noprompt", "-keystore", str(directory / "upload.p12"),
+        result = subprocess.run(["keytool", "-importcert", "-noprompt", "-keystore", str(directory / "keystore.p12"),
                                  "-storetype", "PKCS12", "-alias", "upload", "-file", str(self.cert),
                                  "-storepass:env", PASSWORD_ENV], env=self.environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        (directory / "upload.p12").chmod(0o600)
+        (directory / "keystore.p12").chmod(0o600)
         self.expect_failure(self.run_script("inspect", str(directory)), "not a private-key entry")
 
     def test_mismatched_exported_certificate(self):
@@ -124,7 +157,7 @@ class UploadKeyTest(unittest.TestCase):
     def test_private_key_does_not_match_certificate(self):
         directory = self.copy_identity("wrong-private-key")
         result = subprocess.run(["java", str(Path(__file__).with_name("MismatchedIdentity.java")),
-                                 str(directory / "upload.p12"), str(self.other / "upload.p12")],
+                                 str(directory / "keystore.p12"), str(self.other / "keystore.p12")],
                                 env=self.environment, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.expect_failure(self.run_script("inspect", str(directory)), "private key does not match the certificate")
@@ -132,7 +165,7 @@ class UploadKeyTest(unittest.TestCase):
     def test_expired_certificate(self):
         directory = self.root / "expired"
         directory.mkdir(mode=0o700)
-        common = ["-keystore", str(directory / "upload.p12"), "-storetype", "PKCS12", "-alias", "upload",
+        common = ["-keystore", str(directory / "keystore.p12"), "-storetype", "PKCS12", "-alias", "upload",
                   "-storepass:env", PASSWORD_ENV]
         for command in (["keytool", "-genkeypair", *common, "-keyalg", "RSA", "-keysize", "3072",
                          "-sigalg", "SHA256withRSA", "-startdate", "-2d", "-validity", "1",
@@ -140,7 +173,7 @@ class UploadKeyTest(unittest.TestCase):
                         ["keytool", "-exportcert", *common, "-rfc", "-file", str(directory / self.cert.name)]):
             result = subprocess.run(command, env=self.environment, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-        (directory / "upload.p12").chmod(0o600)
+        (directory / "keystore.p12").chmod(0o600)
         self.expect_failure(self.run_script("inspect", str(directory)), "CertificateExpiredException")
 
     def test_concurrent_provision_refuses_second_writer(self):
@@ -174,7 +207,7 @@ class UploadKeyTest(unittest.TestCase):
         self.expect_failure(self.run_script("inspect"), "select a credential directory explicitly")
         self.expect_failure(self.run_script("inspect", str(self.root / "absent")), "No such file or directory")
         directory = self.copy_identity("insecure")
-        (directory / "upload.p12").chmod(0o644)
+        (directory / "keystore.p12").chmod(0o644)
         self.expect_failure(self.run_script("inspect", str(directory)), "group or other access is not permitted")
         environment = self.environment.copy()
         del environment[PASSWORD_ENV]

@@ -20,7 +20,7 @@ import zipfile
 
 from bridge_android_bundle import entries, require
 from bridge_android_upload_key import (
-    ALIAS, KEYSTORE_NAME, PASSWORD_ENV, TOOL_PASSWORD_ENV, find_tool, inspect_identity,
+    ALIAS, PASSWORD_ENV, TOOL_PASSWORD_ENV, find_tool, inspect_identity,
     read_expected_fingerprint, read_password, resolve_directory, run_tool, validate_identity_files,
 )
 
@@ -61,21 +61,23 @@ def verify(bundle, expected):
     return payload
 
 
-def sign(source, output, expected):
+def sign(source, output, expected, *, certificate=None):
     require(source != output and not (output.exists() and source.samefile(output)),
             "signed output must differ from the unsigned input")
     directory = resolve_directory(None)
     require(not output.is_relative_to(directory.resolve()), "signed output must be outside the credential directory")
-    validate_identity_files(directory)
+    keystore, certificate = validate_identity_files(directory, certificate)
+    require(output != certificate.resolve() and not (output.exists() and output.samefile(certificate)),
+            "signed output must differ from the public certificate")
     password = read_password(allow_prompt=True)
-    inspect_identity(directory, password, expected)
+    inspect_identity(directory, password, expected, certificate=certificate)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="android-sign-", dir=output.parent) as temp:
         snapshot = Path(temp) / "unsigned.aab"
         candidate = Path(temp) / "signed.aab"
         shutil.copyfile(source, snapshot)
         payload = inventory(snapshot, signed=False)
-        run_tool([find_tool("jarsigner"), "-keystore", str(directory / KEYSTORE_NAME), "-storetype", "PKCS12",
+        run_tool([find_tool("jarsigner"), "-keystore", str(keystore), "-storetype", "PKCS12",
                   "-storepass:env", TOOL_PASSWORD_ENV, "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256",
                   "-sigfile", "UPLOAD", "-signedjar", str(candidate), str(snapshot), ALIAS], password)
         require(verify(candidate, expected) == payload, "signed bundle payload differs from the unsigned input")
@@ -91,6 +93,7 @@ def main(argv=None):
         operation.add_argument("--expected-fingerprint-file", type=Path, required=True)
         if command == "sign":
             operation.add_argument("--output", type=Path, required=True)
+            operation.add_argument("--certificate-file", type=Path, help="public certificate path; defaults to certificate.pem in the identity directory")
     args = parser.parse_args(argv)
     try:
         expected = read_expected_fingerprint(args.expected_fingerprint_file)
@@ -101,7 +104,7 @@ def main(argv=None):
             os.umask(0o077)
             output = args.output.resolve()
             require(output.suffix == ".aab", "output must have an .aab extension")
-            sign(bundle, output, expected)
+            sign(bundle, output, expected, certificate=args.certificate_file)
             print(f"Android upload-signed bundle (not published): {output}")
         else:
             verify(bundle, expected)
