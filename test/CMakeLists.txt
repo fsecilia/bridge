@@ -472,6 +472,14 @@ else()
     message(WARNING "Bridge icon packaging tests unavailable: host Python 3 was not found")
 endif()
 
+# Exercise the actual CPack ZIP and signing failure boundaries without Azure credentials.
+if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
+    add_test(NAME bridge.packaging.windows-signing
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/windows-distribution/test_distribution.py"
+            "${CMAKE_COMMAND}")
+    set_tests_properties(bridge.packaging.windows-signing PROPERTIES LABELS "win32;packaging;integration")
+endif()
+
 # Exercise the host build graph with real Java/ZIP tools and controlled Android packaging tool doubles.
 if(CMAKE_HOST_UNIX AND Python3_Interpreter_FOUND)
     foreach(_tool IN ITEMS javac jar keytool zip ninja)
