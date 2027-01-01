@@ -52,6 +52,10 @@ elseif(FIXTURE_ROLE STREQUAL "coordinator")
     if(FIXTURE_PRODUCER_DIR)
         list(APPEND _ordinary BUILD_TREES "${FIXTURE_PRODUCER_DIR}|fixture_distribution")
     endif()
+    set(_prefix)
+    if(FIXTURE_COMMAND_PREFIX)
+        list(APPEND _prefix COMMAND_PREFIX "${FIXTURE_COMMAND_PREFIX}")
+    endif()
     bridge_add_distribution_collection(
         TARGET fixture_distribution
         OUTPUT_DIRECTORY "${FIXTURE_OUTPUT_DIR}"
@@ -61,6 +65,7 @@ elseif(FIXTURE_ROLE STREQUAL "coordinator")
         ${_ordinary}
         ${_workflow}
         ${_validation}
+        ${_prefix}
     )
 else()
     message(FATAL_ERROR "Unknown fixture role '${FIXTURE_ROLE}'")

@@ -32,7 +32,7 @@ elif tool == 'jsign':
         assert os.environ['AZURE_TENANT_ID'] == 'fixture-tenant'
         assert os.environ['AZURE_CLIENT_ID'] == 'fixture-client'
         secret = os.environ['AZURE_CLIENT_SECRET']
-        assert secret == 'fixture-client-secret'
+        assert secret == ' fixture-client-secret '
     else:
         assert args[args.index('--storepass') + 1] == 'env:BRIDGE_WINDOWS_ACCESS_TOKEN'
         assert os.environ['BRIDGE_WINDOWS_ACCESS_TOKEN'] == token

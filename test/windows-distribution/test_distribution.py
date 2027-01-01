@@ -189,7 +189,7 @@ class PackagingTest(unittest.TestCase):
                           '-DFIXTURE_FORMATS=ZIP;NSIS64'])
         env = dict(self.env, BRIDGE_WINDOWS_SIGNING_AUTH='service-principal',
                    AZURE_TENANT_ID='fixture-tenant', AZURE_CLIENT_ID='fixture-client',
-                   AZURE_CLIENT_SECRET='fixture-client-secret')
+                   AZURE_CLIENT_SECRET=' fixture-client-secret ')
         self.distribute(env=env)
         self.assertTrue(has_signature(self.output / 'fixture-windows.exe'))
         self.assertTrue(has_signature(self.build / 'staging' / 'signed-uninstaller.exe'))
@@ -209,6 +209,33 @@ class PackagingTest(unittest.TestCase):
                 output = self.distribute(env=incomplete, succeeds=False)
                 self.assertIn(f'{name} is required', output)
         self.assertNotIn('az ', self.log.read_text())
+
+    def test_committed_publisher_pin_and_uninstaller(self):
+        pin = self.ca.with_name('publisher.txt')
+        pin.write_text('CN=Fixture Publisher\n')
+        self.run_command([CMAKE, '-S', str(HERE / 'fixture'), '-B', str(self.build),
+                          '-DFIXTURE_FORMATS=ZIP;NSIS64', f'-DFIXTURE_SUBJECT_FILE={pin}'])
+        env = dict(self.env)
+        del env['BRIDGE_WINDOWS_SIGNING_SUBJECT']
+        self.distribute(env=env)
+        self.assertTrue(has_signature(self.output / 'fixture-windows.exe'))
+        self.assertTrue(has_signature(self.build / 'staging' / 'signed-uninstaller.exe'))
+        wrong = dict(env, BRIDGE_WINDOWS_SIGNING_SUBJECT='CN=Wrong Publisher')
+        output = self.distribute(env=wrong, succeeds=False)
+        self.assertIn('conflicts with the committed publisher pin', output)
+        self.assertFalse((self.output / 'manifest.json').exists())
+        for content in ('', 'CN=Fixture Publisher\nCN=Other Publisher\n', ' CN=Fixture Publisher\n'):
+            with self.subTest(content=content):
+                pin.write_text(content)
+                output = self.distribute(env=env, succeeds=False)
+                self.assertIn('publisher pin must contain exactly one nonempty subject', output)
+        pin.write_text('CN=Other Publisher\n')
+        output = self.distribute(env=env, succeeds=False)
+        self.assertIn('publisher mismatch', output)
+        pin.unlink()
+        output = self.distribute(env=env, succeeds=False)
+        self.assertIn('publisher pin must name an existing absolute file', output)
+        self.assertFalse((self.output / 'manifest.json').exists())
 
     def test_invalid_auth_selection(self):
         output = self.distribute(env=dict(self.env, BRIDGE_WINDOWS_SIGNING_AUTH='unknown'), succeeds=False)

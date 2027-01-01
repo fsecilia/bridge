@@ -47,6 +47,23 @@ if(NOT "${_relative}" STREQUAL "windows-x64/example.zip" OR
     message(FATAL_ERROR "Collected manifest identity, checksum, or validation status is incorrect")
 endif()
 
+# An execution-time prefix must wrap the collector without changing its recipe or publication.
+set(_prefix "${BRIDGE_TEST_BINARY_DIR}/collection prefix.sh")
+set(_marker "${BRIDGE_TEST_BINARY_DIR}/prefix-marker")
+file(WRITE "${_prefix}" [=[#!/bin/sh
+set -e
+printf wrapped > "${0%/*}/prefix-marker"
+exec "$@"
+]=])
+file(CHMOD "${_prefix}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+_distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_coordinator}" -G Ninja
+    "-DFIXTURE_COMMAND_PREFIX=${_prefix}")
+_distribution_run("${CMAKE_COMMAND}" --build "${_coordinator}" --target fixture_distribution)
+if(NOT EXISTS "${_marker}" OR NOT EXISTS "${_collected}/manifest.json")
+    message(FATAL_ERROR "Coordinator command prefix did not wrap a completed collection")
+endif()
+_distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_coordinator}" -G Ninja -DFIXTURE_COMMAND_PREFIX=)
+
 # Updating the producer and rebuilding through the coordinator must copy the
 # changed package instead of reusing the previously published artifact.
 _distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_producer}" -G Ninja

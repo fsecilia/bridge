@@ -24,8 +24,10 @@ def require(condition, message):
         raise SigningError(message)
 
 
-def required_env(name):
-    value = os.environ.get(name, '').strip()
+def required_env(name, *, opaque=False):
+    value = os.environ.get(name, '')
+    if not opaque:
+        value = value.strip()
     require(value, f'{name} is required for Windows release signing')
     return value
 
@@ -122,10 +124,23 @@ def verification_subject(output):
     return subjects[0]
 
 
+def expected_subject(path):
+    if path is None:
+        return required_env('BRIDGE_WINDOWS_SIGNING_SUBJECT')
+    require(path.is_absolute() and path.is_file(), f'publisher pin must name an existing absolute file: {path}')
+    lines = path.read_text(encoding='utf-8').splitlines()
+    require(len(lines) == 1 and lines[0] and lines[0] == lines[0].strip(),
+            f'publisher pin must contain exactly one nonempty subject: {path}')
+    configured = os.environ.get('BRIDGE_WINDOWS_SIGNING_SUBJECT')
+    require(configured is None or configured == lines[0],
+            f'BRIDGE_WINDOWS_SIGNING_SUBJECT conflicts with the committed publisher pin: {path}')
+    return lines[0]
+
+
 class Verifier:
-    def __init__(self):
+    def __init__(self, subject_file=None):
         self.executable = tool('osslsigncode')
-        self.publisher = required_env('BRIDGE_WINDOWS_SIGNING_SUBJECT')
+        self.publisher = expected_subject(subject_file)
         self.ca_file = trust_file('BRIDGE_WINDOWS_SIGNING_CA_FILE')
         self.tsa_file = trust_file('BRIDGE_WINDOWS_TIMESTAMP_CA_FILE')
 
@@ -156,7 +171,7 @@ class AzureSigner:
         self.credentials = {}
         if self.auth == 'service-principal':
             for name in ('AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET'):
-                self.credentials[name] = required_env(name)
+                self.credentials[name] = required_env(name, opaque=name == 'AZURE_CLIENT_SECRET')
         else:
             self.az = tool('az')
         self.jsign = tool('jsign')
@@ -215,10 +230,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('sign', 'verify', 'uninstaller'))
     parser.add_argument('file', type=Path)
+    parser.add_argument('--expected-subject-file', type=Path, help='authoritative publisher subject file')
     parser.add_argument('--third-party', action='store_true', help='verify an existing signature using separate trusted roots')
     args = parser.parse_args()
     require(not args.third_party or args.operation == 'verify', '--third-party is only valid for verification')
-    verifier = Verifier()
+    verifier = Verifier(args.expected_subject_file)
     if args.operation == 'verify':
         verifier.verify(args.file, third_party=args.third_party)
     else:

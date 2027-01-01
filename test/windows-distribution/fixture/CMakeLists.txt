@@ -14,6 +14,10 @@ set(CPACK_GENERATOR "ZIP;NSIS64")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${PROJECT_BINARY_DIR};${PROJECT_NAME};standalone;/")
 set(CPACK_NSIS_IGNORE_LICENSE_PAGE ON)
 include(CPack)
+set(_subject_pin)
+if(FIXTURE_SUBJECT_FILE)
+    list(APPEND _subject_pin EXPECTED_SUBJECT_FILE "${FIXTURE_SUBJECT_FILE}")
+endif()
 bridge_add_windows_signed_packages(
     TARGET signed_packages
     COMPONENT standalone
@@ -23,6 +27,7 @@ bridge_add_windows_signed_packages(
     STAGING_DIRECTORY "${PROJECT_BINARY_DIR}/staging"
     FORMATS ${FIXTURE_FORMATS}
     OWNED application.exe
+    ${_subject_pin}
 )
 set(_artifacts "windows-zip|fixture-windows.zip")
 if("NSIS64" IN_LIST FIXTURE_FORMATS)

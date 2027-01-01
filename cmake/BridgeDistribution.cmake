@@ -47,10 +47,11 @@ endfunction()
 # build the producer's distribution target. An optional VALIDATOR inspects collected
 # artifacts and returns per-artifact results using --manifest <candidate> --report
 # <output> plus VALIDATION_ARGS. The target runs in the terminal pool so producer
-# output streams as it happens.
+# output streams as it happens. COMMAND_PREFIX may wrap the collector invocation
+# for execution-time preparation (for example, an interactive credential prompt).
 function(bridge_add_distribution_collection)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "TARGET;OUTPUT_DIRECTORY;EXPECTED_SOURCE;VALIDATOR;VERSION;RELEASE_REVISION"
-        "BUILD_TREES;WORKFLOW_BUILD_TREES;VALIDATION_ARGS")
+        "BUILD_TREES;WORKFLOW_BUILD_TREES;VALIDATION_ARGS;COMMAND_PREFIX")
     if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES OR
        NOT ARG_TARGET OR NOT ARG_OUTPUT_DIRECTORY OR NOT ARG_EXPECTED_SOURCE OR NOT ARG_VERSION OR
        NOT ARG_RELEASE_REVISION MATCHES "^[1-9][0-9]*$" OR
@@ -77,7 +78,7 @@ function(bridge_add_distribution_collection)
         message(FATAL_ERROR "Validation arguments require VALIDATOR")
     endif()
     add_custom_target("${ARG_TARGET}"
-        COMMAND "${CMAKE_COMMAND}" "-DBRIDGE_DISTRIBUTION_RECIPE=${_recipe}"
+        COMMAND ${ARG_COMMAND_PREFIX} "${CMAKE_COMMAND}" "-DBRIDGE_DISTRIBUTION_RECIPE=${_recipe}"
             "-DBRIDGE_DISTRIBUTION_CONFIG=$<CONFIG>"
             -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/bridge_distribution_collect.cmake"
         COMMENT "Building and collecting requested distributions"
