@@ -51,6 +51,23 @@ def check_producer_tree(tree, source):
     require(cache["CMAKE_BUILD_TYPE"] == "RelWithDebInfo", f"unexpected producer configuration: {tree}")
 
 
+def read_asset_list(path):
+    """Read one asset name and absolute source path per UTF-8, tab-separated row."""
+    assets = []
+    seen = set()
+    with path.open(encoding="utf-8") as stream:
+        for number, line in enumerate(stream, 1):
+            fields = line.rstrip("\n").split("\t")
+            require(len(fields) == 2 and all(fields),
+                    f"{path}:{number}: expected asset name and absolute file path separated by one tab")
+            name, source = fields
+            require(Path(source).is_absolute(), f"{path}:{number}: asset source path must be absolute: {source}")
+            require(name not in seen, f"{path}:{number}: duplicate expected production asset: {name}")
+            seen.add(name)
+            assets.append((name, source))
+    return assets
+
+
 def production_content(bundle, manifest, identity, assets, libraries, activity, gles):
     require(manifest_identity(manifest, identity["compile_api"]) == identity, "signed manifest identity differs")
     root = ET.fromstring(manifest)
@@ -93,6 +110,7 @@ def distribute(args):
     require(not any(output.iterdir()), f"unexpected files in dedicated Android publication directory: {output}")
     require({abi for abi, _, _ in args.producer} == {"arm64-v8a", "x86_64"} and len(args.producer) == 2,
             "exactly one producer per ABI is required")
+    assets = read_asset_list(args.asset_list) if args.asset_list is not None else args.asset
     scripts = Path(__file__).resolve().parent
     expected = read_expected_fingerprint(args.expected_fingerprint_file)
     identity = {field: getattr(args, field) for field in
@@ -144,7 +162,7 @@ def distribute(args):
         bundletool = [tools["java"]["path"], "-jar", tools["bundletool"]["path"]]
         run(*bundletool, "validate", f"--bundle={signed}")
         manifest = run(*bundletool, "dump", "manifest", f"--bundle={signed}", "--module=base", capture=True)
-        production_content(signed, manifest, identity, args.asset, args.library, args.activity, args.gles)
+        production_content(signed, manifest, identity, assets, args.library, args.activity, args.gles)
         report = {"schema_version": 1, "artifacts": [{"type": "android-aab", "platform": "android",
                    "version": args.version_name, "release_revision": args.version_code,
                    "path": artifact.name, "sha256": file_digest(signed), "validation": "passed"}],
@@ -175,7 +193,9 @@ def main():
         parser.add_argument("--" + name, default="")
     parser.add_argument("--producer", nargs=3, action="append", required=True, metavar=("ABI", "PRESET", "TREE"))
     parser.add_argument("--repository", action="append", default=[])
-    parser.add_argument("--asset", nargs=2, action="append", default=[], metavar=("NAME", "FILE"))
+    asset_input = parser.add_mutually_exclusive_group()
+    asset_input.add_argument("--asset", nargs=2, action="append", default=[], metavar=("NAME", "FILE"))
+    asset_input.add_argument("--asset-list", type=Path, help="UTF-8 asset inventory: NAME<TAB>ABSOLUTE_FILE per line")
     parser.add_argument("--library", action="append", required=True)
     try:
         distribute(parser.parse_args())

@@ -88,6 +88,51 @@ class PackagingFixture(unittest.TestCase):
 
 
 class PackagingTest(PackagingFixture):
+    def test_release_asset_list(self):
+        sys.path.insert(0, str(BRIDGE / "scripts"))
+        from bridge_android_distribution import read_asset_list
+
+        inventory = self.root / "expected assets.tsv"
+        source = str(self.assets / "sound effect.wav")
+        row = f"audio/sound effect.wav\t{source}\n"
+        inventory.write_text(row, encoding="utf-8")
+        self.assertEqual(read_asset_list(inventory), [("audio/sound effect.wav", source)])
+        for contents, error in ((row + row, "duplicate expected production asset"),
+                                ("audio/sound effect.wav\n", "separated by one tab"),
+                                ("audio/sound effect.wav\trelative.wav\n", "must be absolute"),
+                                ("\t" + source + "\n", "expected asset name")):
+            with self.subTest(contents=contents):
+                inventory.write_text(contents, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, error):
+                    read_asset_list(inventory)
+        inventory.unlink()
+        with self.assertRaises(FileNotFoundError):
+            read_asset_list(inventory)
+
+    def test_release_argument_file_reports_inventory_failure(self):
+        # Exercise the real CMake-to-Python handoff without configuring an Android producer or obtaining a key.
+        output = self.root / "release output"
+        output.mkdir()
+        artifact = output / "game.aab"
+        completion = output / "manifest.json"
+        inventory = self.root / "expected assets.tsv"
+        inventory.write_text("malformed inventory\n", encoding="utf-8")
+        args_file = self.root / "release args.txt"
+        args = ["--source", str(self.root), "--staging", str(self.root / "staging"), "--cmake", CMAKE,
+                "--producer-target", "game_native", "--producer", "arm64-v8a", "arm", str(self.root / "arm"),
+                "--producer", "x86_64", "x64", str(self.root / "x64"), "--application-id", "com.example.game",
+                "--version-name", "1.0", "--version-code", "7", "--min-api", "24", "--target-api", "35",
+                "--compile-api", "36", "--expected-fingerprint-file", str(self.root / "pin.sha256"),
+                "--asset-list", str(inventory), "--library", "libmain.so"]
+        args_file.write_text("\n".join(args) + "\n", encoding="utf-8")
+        artifact.write_bytes(b"prior artifact")
+        completion.write_text("prior completion")
+        self.run_command(CMAKE, f"-DOUTPUT_DIRECTORY={output}", "-DARTIFACT_FILENAME=game.aab",
+                         f"-DPython3_EXECUTABLE={sys.executable}", f"-DARGS_FILE={args_file}", "-P",
+                         BRIDGE / "scripts/bridge_android_distribution.cmake", error="separated by one tab")
+        self.assertFalse(artifact.exists())
+        self.assertFalse(completion.exists())
+
     def test_incremental_and_failure_paths(self):
         self.configure()
         operations = self.build_game()
@@ -584,20 +629,23 @@ else:
         output = self.root / "publication"
         artifact = output / "game.aab"
         completion = output / "manifest.json"
+        inventory = self.root / "expected assets.tsv"
+        inventory.write_text(f"asset.txt\t{self.assets / 'asset.txt'}\n", encoding="utf-8")
+        args_file = self.root / "release args.txt"
         args = ["--source", str(source), "--staging", str(self.root / "staging"), "--cmake", str(fake_cmake),
                 "--producer-target", "game_native", *producers, "--application-id", "com.example.game",
                 "--version-name", "1.0", "--version-code", "7", "--min-api", "24", "--target-api", "35",
                 "--compile-api", "36", "--expected-fingerprint-file", str(pin), "--certificate-file", str(public_certificate),
-                "--asset", "asset.txt",
-                str(self.assets / "asset.txt"), "--library", "libmain.so", "--library", "libSDL3.so",
+                "--asset-list", str(inventory), "--library", "libmain.so", "--library", "libSDL3.so",
                 "--library", "libextra.so", "--activity", "org.libsdl.app.SDLActivity", "--gles", "0x00030000"]
+        args_file.write_text("\n".join(args) + "\n", encoding="utf-8")
         environment = {"PATH": f"{host_bin}{os.pathsep}{self.env['PATH']}", "FIXTURE_EXPORTS": str(fixtures),
                        "BRIDGE_ANDROID_BUNDLE_AAPT2": str(aapt2), "BRIDGE_ANDROID_BUNDLETOOL_JAR": str(jar),
                        "BRIDGE_ANDROID_SIGNING_DIRECTORY": str(credentials), "BRIDGE_ANDROID_SIGNING_PASSWORD": password}
 
         def publish(error=None, **overrides):
             result = self.run_command(CMAKE, f"-DOUTPUT_DIRECTORY={output}", "-DARTIFACT_FILENAME=game.aab",
-                                      f"-DPython3_EXECUTABLE={sys.executable}", f"-DARGS={';'.join(args)}", "-P",
+                                      f"-DPython3_EXECUTABLE={sys.executable}", f"-DARGS_FILE={args_file}", "-P",
                                       BRIDGE / "scripts/bridge_android_distribution.cmake", error=error,
                                       **dict(environment, **overrides))
             self.assertNotIn(password, result)
