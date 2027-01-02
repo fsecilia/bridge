@@ -74,6 +74,16 @@ if(NOT "${_contents}" STREQUAL "second")
     message(FATAL_ERROR "Coordinator did not collect the updated distribution")
 endif()
 
+# Configured producers must emit a fresh manifest just like workflow producers.
+_distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_producer}" -G Ninja -DFIXTURE_SKIP_MANIFEST=ON)
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_coordinator}" --target fixture_distribution
+    RESULT_VARIABLE _result OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
+if(_result STREQUAL "0" OR EXISTS "${_collected}/manifest.json" OR
+   NOT "${_stdout}${_stderr}" MATCHES "did not produce its manifest")
+    message(FATAL_ERROR "A stale producer manifest satisfied a configured build that did not package: ${_stdout}${_stderr}")
+endif()
+_distribution_run("${CMAKE_COMMAND}" -S "${_fixture}" -B "${_producer}" -G Ninja -DFIXTURE_SKIP_MANIFEST=OFF)
+
 # Producers must agree with the coordinator, including after reconfiguration.
 foreach(_identity IN ITEMS "0.2.0;7" "0.1.0;8")
     list(GET _identity 0 _version)

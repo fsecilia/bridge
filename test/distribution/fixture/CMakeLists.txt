@@ -20,6 +20,10 @@ if(FIXTURE_ROLE STREQUAL "producer")
             "${PROJECT_BINARY_DIR}/payload.txt" "${PROJECT_BINARY_DIR}/dist/example.zip"
         VERBATIM
     )
+    if(FIXTURE_SKIP_MANIFEST)
+        add_custom_target(fixture_distribution DEPENDS fixture_package)
+        return()
+    endif()
     bridge_add_distribution_target(
         TARGET fixture_distribution
         OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/dist"

@@ -32,8 +32,8 @@ def required_env(name, *, opaque=False):
     return value
 
 
-def trust_file(name):
-    path = Path(required_env(name)).expanduser()
+def trust_file(name, explicit=None):
+    path = Path(explicit if explicit is not None else required_env(name)).expanduser()
     require(path.is_absolute() and path.is_file(), f'{name} must name an existing absolute PEM file: {path}')
     return path
 
@@ -138,11 +138,11 @@ def expected_subject(path):
 
 
 class Verifier:
-    def __init__(self, subject_file=None):
+    def __init__(self, subject_file=None, *, ca_file=None, timestamp_ca_file=None):
         self.executable = tool('osslsigncode')
         self.publisher = expected_subject(subject_file)
-        self.ca_file = trust_file('BRIDGE_WINDOWS_SIGNING_CA_FILE')
-        self.tsa_file = trust_file('BRIDGE_WINDOWS_TIMESTAMP_CA_FILE')
+        self.ca_file = trust_file('BRIDGE_WINDOWS_SIGNING_CA_FILE', ca_file)
+        self.tsa_file = trust_file('BRIDGE_WINDOWS_TIMESTAMP_CA_FILE', timestamp_ca_file)
 
     def verify(self, path, *, third_party=False):
         require(has_signature(path), f'unsigned Windows executable: {path}')
@@ -230,11 +230,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('sign', 'verify', 'uninstaller'))
     parser.add_argument('file', type=Path)
+    parser.add_argument('--ca-file', type=Path)
+    parser.add_argument('--timestamp-ca-file', type=Path)
     parser.add_argument('--expected-subject-file', type=Path, help='authoritative publisher subject file')
     parser.add_argument('--third-party', action='store_true', help='verify an existing signature using separate trusted roots')
     args = parser.parse_args()
     require(not args.third_party or args.operation == 'verify', '--third-party is only valid for verification')
-    verifier = Verifier(args.expected_subject_file)
+    verifier = Verifier(args.expected_subject_file, ca_file=args.ca_file, timestamp_ca_file=args.timestamp_ca_file)
     if args.operation == 'verify':
         verifier.verify(args.file, third_party=args.third_party)
     else:

@@ -6,7 +6,7 @@ include_guard(GLOBAL)
 # Packages one shared signed install stage. Signing tools and Azure credentials are resolved only when this target runs.
 function(bridge_add_windows_signed_packages)
     set(_single_value_args TARGET COMPONENT PACKAGE_NAME INSTALL_DIRECTORY OUTPUT_DIRECTORY STAGING_DIRECTORY
-        EXPECTED_SUBJECT_FILE)
+        EXPECTED_SUBJECT_FILE SIGNING_CA_FILE TIMESTAMP_CA_FILE)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "${_single_value_args}" "FORMATS;OWNED;DEPENDS")
     if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES OR NOT ARG_TARGET OR NOT ARG_COMPONENT OR
        NOT ARG_PACKAGE_NAME OR NOT ARG_INSTALL_DIRECTORY OR NOT ARG_OUTPUT_DIRECTORY OR NOT ARG_STAGING_DIRECTORY OR
@@ -18,6 +18,12 @@ function(bridge_add_windows_signed_packages)
     set(_arguments)
     if(ARG_EXPECTED_SUBJECT_FILE)
         list(APPEND _arguments --expected-subject-file "${ARG_EXPECTED_SUBJECT_FILE}")
+    endif()
+    if(ARG_SIGNING_CA_FILE)
+        list(APPEND _arguments --ca-file "${ARG_SIGNING_CA_FILE}")
+    endif()
+    if(ARG_TIMESTAMP_CA_FILE)
+        list(APPEND _arguments --timestamp-ca-file "${ARG_TIMESTAMP_CA_FILE}")
     endif()
     foreach(_format IN LISTS ARG_FORMATS)
         if(NOT _format STREQUAL "ZIP" AND NOT _format STREQUAL "NSIS64")

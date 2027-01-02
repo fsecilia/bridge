@@ -49,8 +49,9 @@ endfunction()
 # <output> plus VALIDATION_ARGS. The target runs in the terminal pool so producer
 # output streams as it happens. COMMAND_PREFIX may wrap the collector invocation
 # for execution-time preparation (for example, an interactive credential prompt).
+# RECIPE_ONLY writes the recipe without registering a target, for callers that orchestrate multiple collections.
 function(bridge_add_distribution_collection)
-    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "TARGET;OUTPUT_DIRECTORY;EXPECTED_SOURCE;VALIDATOR;VERSION;RELEASE_REVISION"
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "RECIPE_ONLY" "TARGET;OUTPUT_DIRECTORY;EXPECTED_SOURCE;VALIDATOR;VERSION;RELEASE_REVISION"
         "BUILD_TREES;WORKFLOW_BUILD_TREES;VALIDATION_ARGS;COMMAND_PREFIX")
     if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES OR
        NOT ARG_TARGET OR NOT ARG_OUTPUT_DIRECTORY OR NOT ARG_EXPECTED_SOURCE OR NOT ARG_VERSION OR
@@ -76,6 +77,9 @@ function(bridge_add_distribution_collection)
         _bridge_distribution_recipe_value("${_recipe}" BRIDGE_DISTRIBUTION_VALIDATION_ARGS "${ARG_VALIDATION_ARGS}")
     elseif(ARG_VALIDATION_ARGS)
         message(FATAL_ERROR "Validation arguments require VALIDATOR")
+    endif()
+    if(ARG_RECIPE_ONLY)
+        return()
     endif()
     add_custom_target("${ARG_TARGET}"
         COMMAND ${ARG_COMMAND_PREFIX} "${CMAKE_COMMAND}" "-DBRIDGE_DISTRIBUTION_RECIPE=${_recipe}"

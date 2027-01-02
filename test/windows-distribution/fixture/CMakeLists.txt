@@ -18,6 +18,9 @@ set(_subject_pin)
 if(FIXTURE_SUBJECT_FILE)
     list(APPEND _subject_pin EXPECTED_SUBJECT_FILE "${FIXTURE_SUBJECT_FILE}")
 endif()
+if(FIXTURE_CA_FILE)
+    list(APPEND _subject_pin SIGNING_CA_FILE "${FIXTURE_CA_FILE}" TIMESTAMP_CA_FILE "${FIXTURE_CA_FILE}")
+endif()
 bridge_add_windows_signed_packages(
     TARGET signed_packages
     COMPONENT standalone

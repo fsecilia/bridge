@@ -132,6 +132,15 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn('test-only-access-token', self.log.read_text())
         self.assertNotIn('test-only-access-token', (self.build / 'build.ninja').read_text())
 
+    def test_explicit_trust_roots_override_stale_environment(self):
+        self.run_command([CMAKE, '-S', str(HERE / 'fixture'), '-B', str(self.build),
+                          f'-DFIXTURE_CA_FILE={self.ca}', '-DFIXTURE_FORMATS=ZIP;NSIS64'])
+        env = dict(self.env, BRIDGE_WINDOWS_SIGNING_CA_FILE='/missing-old-root.pem',
+                   BRIDGE_WINDOWS_TIMESTAMP_CA_FILE='/missing-old-timestamp-root.pem')
+        self.distribute(env=env)
+        self.assertTrue((self.output / 'manifest.json').is_file())
+        self.assertTrue(has_signature(self.build / 'staging' / 'signed-uninstaller.exe'))
+
     def test_failures_invalidate_prior_publication(self):
         self.distribute()
         for mode, diagnostic in (('no-auth', 'Azure CLI authentication failed'),

@@ -94,7 +94,7 @@ def package(args):
         require(version and tuple(map(int, version.groups())) >= (3, 8),
                 f'signed installers require NSIS 3.08 or newer, got {version_output!r}')
         nsis_hook()
-    verifier = Verifier(args.expected_subject_file)
+    verifier = Verifier(args.expected_subject_file, ca_file=args.ca_file, timestamp_ca_file=args.timestamp_ca_file)
     signer = AzureSigner(verifier)
     signer.preflight()
     args.staging.mkdir(parents=True, exist_ok=True)
@@ -142,6 +142,8 @@ def package(args):
                 env.update(signer.credentials)
                 # The uninstaller must use the publisher authorized by the parent verifier.
                 env['BRIDGE_WINDOWS_SIGNING_SUBJECT'] = verifier.publisher
+                env['BRIDGE_WINDOWS_SIGNING_CA_FILE'] = str(verifier.ca_file)
+                env['BRIDGE_WINDOWS_TIMESTAMP_CA_FILE'] = str(verifier.tsa_file)
                 command += ['-D', 'CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS=' + nsis_hook()]
                 env['BRIDGE_WINDOWS_UNINSTALLER_EVIDENCE'] = str(evidence)
                 env['TMPDIR'] = str(work)
@@ -177,6 +179,8 @@ def main():
     for field in ('cmake', 'cpack', 'config', 'component', 'name', 'install-directory'):
         build.add_argument('--' + field, required=True)
     build.add_argument('--format', choices=('ZIP', 'NSIS64'), action='append', required=True)
+    build.add_argument('--ca-file', type=Path)
+    build.add_argument('--timestamp-ca-file', type=Path)
     build.add_argument('--expected-subject-file', type=Path)
     build.add_argument('--owned', action='append', required=True, help='PE path whose existing signature must match the publisher')
     compare = sub.add_parser('compare-stage', help='prove CPack consumed exactly the signed payload')
